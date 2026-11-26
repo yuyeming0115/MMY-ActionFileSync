@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from models.action_diff import ActionDiffItem, FileDiffItem
+from models.selection_store import ALL, PARTIAL, SelectionStore
 from views.column_tools import install_header_menu, widen_to_fit
 from views.flow_layout import ButtonRowArea, FlowLayout
 
@@ -124,7 +125,8 @@ class ActionDiffPanel(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.actions: list[ActionDiffItem] = []
-        self.selected_paths: set[str] = set()
+        # 勾选状态仓库：勾了哪些文件只存在这里一份，控制器的 AppState 用的也是同一个对象
+        self.selection = SelectionStore()
         self._updating_checks = False
         # 当前高亮（预览中）的动作路径，重新扫描后用于保持选中行不跳回第一行
         self._current_action_path = ""
@@ -248,6 +250,11 @@ class ActionDiffPanel(QWidget):
         self.toggle_selection_shortcut.setContext(Qt.WidgetShortcut)
         self.toggle_selection_shortcut.activated.connect(self.toggle_highlighted)
 
+    @property
+    def selected_paths(self) -> set[str]:
+        """当前勾选的文件（副本，只读）。要修改请用 set_selected_paths 或 self.selection 的方法。"""
+        return self.selection.paths
+
     def set_ui_mode(self, enabled: bool) -> None:
         self._ui_mode = enabled
         self.title_label.setText("UI 资源差异清单" if enabled else "动作差异清单")
@@ -286,12 +293,9 @@ class ActionDiffPanel(QWidget):
     def populate(self, actions: list[ActionDiffItem], selected_paths: set[str] | None = None) -> None:
         previous_path = self._current_action_path
         self.actions = actions
-        eligible = {
-            item.relative_path
-            for action in actions
-            for item in action.transferable_files
-        }
-        self.selected_paths = set(selected_paths or set()) & eligible
+        # 先告诉勾选仓库「这次哪些文件可以勾」，再放入要保留的勾选（不能勾的会被自动去掉）
+        self.selection.set_eligible(self._transferable_paths(actions))
+        self.selection.replace(selected_paths or set())
         self._updating_checks = True
         try:
             self.model.removeRows(0, self.model.rowCount())
@@ -317,7 +321,7 @@ class ActionDiffPanel(QWidget):
 
     def reset(self) -> None:
         self.actions = []
-        self.selected_paths.clear()
+        self.selection.set_eligible(set())  # 清单清空了，勾选也一起清空
         self._current_action_path = ""
         self._auto_relaxed = False
         self.model.removeRows(0, self.model.rowCount())
@@ -378,16 +382,21 @@ class ActionDiffPanel(QWidget):
         self._emit_action(index)
 
     def set_selected_paths(self, paths: set[str]) -> None:
-        eligible = {
-            item.relative_path
-            for action in self.actions
-            for item in action.transferable_files
-        }
-        self.selected_paths = set(paths) & eligible
+        """把勾选整体换成 paths（不能传输的文件会被自动去掉），并刷新界面。"""
+        self.selection.replace(paths)
+        self._refresh_selection_ui()
+
+    def _refresh_selection_ui(self) -> None:
+        """勾选变了以后：刷新复选框、朝向/动作快捷按钮，并通知控制器更新底部摘要。"""
         self._sync_all_checks()
         self._sync_direction_buttons()
         self._sync_action_buttons()
         self._emit_selection()
+
+    @staticmethod
+    def _transferable_paths(actions) -> set[str]:
+        """这批动作里所有「可以传输」的文件路径，也就是可以勾选的范围。"""
+        return {item.relative_path for action in actions for item in action.transferable_files}
 
     def all_directions(self) -> set[str]:
         """清单中出现过的方向目录集合（大小写以目录为准）。"""
@@ -513,7 +522,7 @@ class ActionDiffPanel(QWidget):
                 continue
             totals[direction] = totals.get(direction, 0) + action.transfer_file_count
             selected[direction] = selected.get(direction, 0) + sum(
-                1 for item in action.transferable_files if item.relative_path in self.selected_paths
+                1 for item in action.transferable_files if self.selection.contains(item.relative_path)
             )
         for index in range(self.direction_buttons_layout.count()):
             button = self.direction_buttons_layout.itemAt(index).widget()
@@ -533,9 +542,10 @@ class ActionDiffPanel(QWidget):
             self._sync_direction_buttons()
             return
         if checked:
-            self.set_selected_paths(self.selected_paths | paths)
+            self.selection.add(paths)
         else:
-            self.set_selected_paths(self.selected_paths - paths)
+            self.selection.remove(paths)
+        self._refresh_selection_ui()
 
     def _action_button_paths(self, name: str) -> set[str]:
         """收集所有同名动作的可传输文件相对路径。"""
@@ -604,7 +614,7 @@ class ActionDiffPanel(QWidget):
             if not label:
                 continue
             total = action.transfer_file_count
-            picked = sum(1 for item in action.transferable_files if item.relative_path in self.selected_paths)
+            picked = self.selection.count_in(item.relative_path for item in action.transferable_files)
             totals[label] = totals.get(label, 0) + total
             selected[label] = selected.get(label, 0) + picked
         for index in range(self.action_buttons_layout.count()):
@@ -624,9 +634,10 @@ class ActionDiffPanel(QWidget):
             self._sync_action_buttons()
             return
         if checked:
-            self.set_selected_paths(self.selected_paths | paths)
+            self.selection.add(paths)
         else:
-            self.set_selected_paths(self.selected_paths - paths)
+            self.selection.remove(paths)
+        self._refresh_selection_ui()
 
     def set_controls_enabled(self, enabled: bool) -> None:
         self.view.setEnabled(enabled)
@@ -637,32 +648,23 @@ class ActionDiffPanel(QWidget):
         self.select_changed_button.setEnabled(enabled)
 
     def select_visible(self) -> None:
-        selected = set(self.selected_paths)
+        # 把当前筛选/搜索结果里看得见的动作全部加进勾选（原来勾的保留）
         for row in range(self.proxy.rowCount()):
             action = self.proxy.index(row, 0).data(ROLE_OBJECT)
             if isinstance(action, ActionDiffItem):
-                selected.update(item.relative_path for item in action.transferable_files)
-        self.set_selected_paths(selected)
+                self.selection.add(item.relative_path for item in action.transferable_files)
+        self._refresh_selection_ui()
 
     def select_changed(self) -> None:
         """仅勾选所有有变更动作的可传输文件（替换当前选择，不受过滤和行高亮影响）。"""
-        paths = {
-            item.relative_path
-            for action in self.actions
-            for item in action.transferable_files
-        }
-        self.set_selected_paths(paths)
+        self.set_selected_paths(self._transferable_paths(self.actions))
 
     def toggle_highlighted(self) -> None:
         paths = self._highlighted_transfer_paths()
         if not paths:
             return
-        selected = set(self.selected_paths)
-        if paths.issubset(selected):
-            selected.difference_update(paths)
-        else:
-            selected.update(paths)
-        self.set_selected_paths(selected)
+        self.selection.toggle(paths)  # 已经全勾了就全取消，否则全勾上
+        self._refresh_selection_ui()
 
     def clear_selection(self) -> None:
         self.set_selected_paths(set())
@@ -831,7 +833,7 @@ class ActionDiffPanel(QWidget):
         selection_item.setData(item, ROLE_OBJECT)
         if item.is_transferable:
             selection_item.setCheckable(True)
-            selection_item.setCheckState(Qt.Checked if item.relative_path in self.selected_paths else Qt.Unchecked)
+            selection_item.setCheckState(Qt.Checked if self.selection.contains(item.relative_path) else Qt.Unchecked)
         else:
             selection_item.setEnabled(False)
         direction_item = QStandardItem(self._file_direction(item))
@@ -900,15 +902,15 @@ class ActionDiffPanel(QWidget):
         if kind == "action" and isinstance(obj, ActionDiffItem):
             paths = {file_item.relative_path for file_item in obj.transferable_files}
             if item.checkState() == Qt.Checked:
-                self.selected_paths.update(paths)
+                self.selection.add(paths)
             elif item.checkState() == Qt.Unchecked:
-                self.selected_paths.difference_update(paths)
+                self.selection.remove(paths)
             self._sync_loaded_children(item)
         elif kind == "file" and isinstance(obj, FileDiffItem):
             if item.checkState() == Qt.Checked:
-                self.selected_paths.add(obj.relative_path)
+                self.selection.add({obj.relative_path})
             else:
-                self.selected_paths.discard(obj.relative_path)
+                self.selection.remove({obj.relative_path})
             self._sync_parent_check(item.parent())
         self._emit_selection()
 
@@ -931,7 +933,7 @@ class ActionDiffPanel(QWidget):
             child = parent.child(row, 0)
             file_item = child.data(ROLE_OBJECT)
             if isinstance(file_item, FileDiffItem) and child.isCheckable():
-                child.setCheckState(Qt.Checked if file_item.relative_path in self.selected_paths else Qt.Unchecked)
+                child.setCheckState(Qt.Checked if self.selection.contains(file_item.relative_path) else Qt.Unchecked)
 
     def _sync_parent_check(self, parent: QStandardItem | None) -> None:
         if not parent:
@@ -946,13 +948,9 @@ class ActionDiffPanel(QWidget):
             self._updating_checks = False
 
     def _action_check_state(self, action: ActionDiffItem) -> Qt.CheckState:
-        paths = {item.relative_path for item in action.transferable_files}
-        selected_count = len(paths & self.selected_paths)
-        if not selected_count:
-            return Qt.Unchecked
-        if selected_count == len(paths):
-            return Qt.Checked
-        return Qt.PartiallyChecked
+        # 仓库给出 全勾 / 部分勾 / 没勾，这里翻译成 Qt 复选框的三种状态
+        state = self.selection.state_of(item.relative_path for item in action.transferable_files)
+        return {ALL: Qt.Checked, PARTIAL: Qt.PartiallyChecked}.get(state, Qt.Unchecked)
 
     def _on_filter_changed(self, button: QPushButton) -> None:
         self._apply_status_filter(str(button.property("filterValue")))
@@ -1053,7 +1051,7 @@ class ActionDiffPanel(QWidget):
             self.action_selected.emit(action.relative_path)
 
     def _emit_selection(self) -> None:
-        self.selection_changed.emit(set(self.selected_paths))
+        self.selection_changed.emit(self.selection.paths)
 
     @staticmethod
     def _format_size(size: int) -> str:

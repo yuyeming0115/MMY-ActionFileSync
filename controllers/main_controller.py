@@ -47,7 +47,8 @@ from workers.transfer_worker import TransferWorker
 class MainController(MainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.state = AppState()
+        # 勾选状态只存一份：AppState 直接用动作清单里的那个仓库
+        self.state = AppState(selection=self.action_diff_panel.selection)
         self._hash_cache = HashCache()
         self.action_diff_service = ActionDiffService(hash_cache=self._hash_cache)
         self.transfer_service = TransferService()
@@ -527,12 +528,7 @@ class MainController(MainWindow):
             compare_result,
             sync_options=self.state.sync_options,
         )
-        eligible = {
-            file_item.relative_path
-            for action in self.state.action_items
-            for file_item in action.transferable_files
-        }
-        self.state.selected_file_paths.intersection_update(eligible)
+        # 重新扫描后保留原来的勾选；动作清单会自动去掉这次已经不能传输的文件
         self.action_diff_panel.populate(self.state.action_items, self.state.selected_file_paths)
         action_count = len(self.state.action_items)
         update_count = sum(action.transfer_file_count > 0 for action in self.state.action_items)
@@ -663,7 +659,7 @@ class MainController(MainWindow):
         )
 
     def on_selection_changed(self, selected_paths: set[str]) -> None:
-        self.state.selected_file_paths = set(selected_paths)
+        # 不用再复制一份：self.state.selection 和动作清单用的是同一个仓库，这里只更新底部摘要
         summary = self.action_diff_service.selected_summary(
             self.state.action_items,
             self.state.selected_file_paths,
@@ -939,7 +935,8 @@ class MainController(MainWindow):
             return
         self._pending_refresh = False
         current_options = self.state.sync_options
-        self.state = AppState(sync_options=current_options)
+        # 清空界面时换一个新的 AppState，但勾选仓库还是同一个（下面 reset() 会把它清空）
+        self.state = AppState(sync_options=current_options, selection=self.action_diff_panel.selection)
         self.source_target_bar.set_paths("", "")
         self.source_target_bar.set_scan_status("请选择来源和目标目录", "idle")
         self.source_target_bar.refresh_button.setEnabled(False)

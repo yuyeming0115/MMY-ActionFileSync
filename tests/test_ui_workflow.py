@@ -744,6 +744,34 @@ class UiWorkflowTests(unittest.TestCase):
         self.assertGreaterEqual(after, before + 40, f"鼠标拖不动清单「状态」列：拖前 {before}px，拖后 {after}px")
         self._dispose(panel)
 
+    def test_selection_is_stored_once_and_shared(self) -> None:
+        """勾选状态只有一份：控制器的 AppState 和动作清单用的是同一个仓库，清空界面后也不变。"""
+        controller = MainController()
+        panel = controller.action_diff_panel
+        self.assertIs(controller.state.selection, panel.selection)
+
+        actions = [
+            self._make_direction_action("SE", "attack", "different"),
+            self._make_direction_action("NW", "idle", "only_left"),
+            self._make_direction_action("N", "run", "same"),
+        ]
+        controller.state.action_items = actions
+        panel.populate(actions)
+        panel.select_changed()
+        expected = {"SE/attack/attack_001.png", "NW/idle/idle_001.png"}
+        # 在清单里勾，控制器那边立刻就能看到（不需要等信号同步）
+        self.assertEqual(controller.state.selected_file_paths, expected)
+        self.assertIn("2 个文件", controller.transfer_panel.selection_label.text())
+
+        # 不能传输的「已一致」文件，就算硬塞进去也不会被勾上
+        controller.state.selected_file_paths = expected | {"N/run/run_001.png"}
+        self.assertEqual(panel.selected_paths, expected)
+
+        controller.clear_all_lists()
+        self.assertIs(controller.state.selection, panel.selection)
+        self.assertEqual(controller.state.selected_file_paths, set())
+        self._dispose(controller)
+
     def test_jump_to_action_relaxes_filter_and_selects_row(self) -> None:
         actions = [
             self._make_direction_action("NW", "idle", "different"),
