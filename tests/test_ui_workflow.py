@@ -338,6 +338,76 @@ class UiWorkflowTests(unittest.TestCase):
         self.assertEqual(received, ["N"])
         self._dispose(widget)
 
+    def test_compass_checked_button_paints_gold_background(self) -> None:
+        """真实渲染测试：当前方向按钮的金色底必须真的画出来。
+
+        以前罗盘用了不带选择器的透明背景样式，把按钮选中时的金色底盖成了透明。
+        只检查 isChecked() 测不出这种问题，所以这里把按钮截成图片，直接看像素颜色。
+        必须用真实的 MainWindow，因为按钮的金色样式写在主窗口样式表里。
+        """
+        window = MainWindow()
+        preview = window.preview_panel.left_preview
+        # 罗盘开关可能被别的测试关掉并记住了，这里显式打开
+        window.preview_panel.set_compass_visible(True)
+        # 当前预览 SE/attack；NW 下也有同名动作（可点击但未选中）
+        preview.set_direction_context("SE", "attack", {"SE": "different", "NW": "same"}, {"SE", "NW"})
+        window.resize(1440, 900)
+        window.show()
+        self.app.processEvents()
+
+        def edge_color(direction: str):
+            """取按钮左侧内边距里的一个像素：避开中间的文字和右上角的状态圆点。"""
+            image = preview.compass.button_for(direction).grab().toImage()
+            ratio = image.devicePixelRatio() or 1.0
+            return image.pixelColor(int(4 * ratio), image.height() // 2)
+
+        def distance_to_gold(color) -> int:
+            """和金色 #D4AF37 (212, 175, 55) 的差距，0 表示完全一样。"""
+            return abs(color.red() - 212) + abs(color.green() - 175) + abs(color.blue() - 55)
+
+        self.assertTrue(preview.compass.button_for("SE").isChecked())
+        # 选中的 SE：底色应接近金色
+        self.assertLess(distance_to_gold(edge_color("SE")), 40)
+        # 未选中的 NW：底色应明显不是金色，这样当前方向才能一眼区分出来
+        self.assertGreater(distance_to_gold(edge_color("NW")), 120)
+        self._dispose(window)
+
+    def test_filter_counts_add_up_to_all_including_target_only(self) -> None:
+        """各状态筛选的数字加起来应等于「全部」（「待更新」与其他项重叠，不参与相加）。
+
+        以前缺少「目标独有」按钮，SVN 里独有的动作没有入口，数字对不上。
+        """
+        actions = [
+            self._make_direction_action("SE", "attack", "different"),
+            self._make_direction_action("SE", "idle", "only_left"),
+            self._make_direction_action("S", "idle", "same"),
+            self._make_direction_action("NW", "attack", "only_right"),
+            self._make_direction_action("N", "attack", "only_right"),
+        ]
+        panel = ActionDiffPanel()
+        panel.populate(actions)
+
+        def count(value: str) -> int:
+            """按钮文字形如「目标独有 2」，取最后的数字。"""
+            return int(panel.filter_buttons[value].text().split()[-1])
+
+        self.assertEqual(count("only_right"), 2)
+        parts = ("only_left", "different", "conflict", "same", "only_right", "unknown")
+        self.assertEqual(sum(count(value) for value in parts), count("all"))
+
+        # 没有「无法判断」的动作时，这个按钮不显示
+        self.assertTrue(panel.filter_buttons["unknown"].isHidden())
+
+        # 点「目标独有」：只显示 SVN 里独有的那 2 个动作
+        panel.filter_buttons["only_right"].click()
+        self.assertEqual(panel.proxy.rowCount(), 2)
+
+        # 出现「无法判断」的动作后，按钮自动显示，数字也对
+        panel.populate(actions + [self._make_direction_action("E", "run", "unknown")])
+        self.assertFalse(panel.filter_buttons["unknown"].isHidden())
+        self.assertEqual(count("unknown"), 1)
+        self._dispose(panel)
+
     def test_jump_to_action_relaxes_filter_and_selects_row(self) -> None:
         actions = [
             self._make_direction_action("NW", "idle", "different"),

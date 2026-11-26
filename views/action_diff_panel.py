@@ -143,6 +143,11 @@ class ActionDiffPanel(QWidget):
             ("内容变更", "different"),
             ("冲突", "conflict"),
             ("已一致", "same"),
+            # 目标独有：只在 SVN（目标）里有、来源里没有的动作。
+            # 以前缺这个按钮，各项数字加起来对不上「全部」。这类动作不会被传输，只是能看到。
+            ("目标独有", "only_right"),
+            # 无法判断：缺少足够信息的动作。平时为 0，出现时才显示按钮。
+            ("无法判断", "unknown"),
             ("全部", "all"),
         ]:
             button = QPushButton(label)
@@ -152,7 +157,8 @@ class ActionDiffPanel(QWidget):
             button.setProperty("baseLabel", label)
             if value == "transfer":
                 button.setChecked(True)
-            if value == "conflict":
+            # 这两个按钮默认先藏起来，是否显示由 _sync_conflict_filter_visibility 按数据决定
+            if value in {"conflict", "unknown"}:
                 button.setVisible(False)
             self.filter_group.addButton(button)
             self.filter_buttons[value] = button
@@ -242,13 +248,25 @@ class ActionDiffPanel(QWidget):
         self._update_visible_label()
 
     def _sync_conflict_filter_visibility(self) -> None:
-        conflict_btn = self.filter_buttons.get("conflict")
-        if conflict_btn is None:
-            return
+        """按需显示「冲突」「无法判断」这两个平时用不到的筛选按钮。"""
+        # 冲突：UI 资源模式下一直显示；其他模式下只有出现冲突动作时才显示
         has_conflicts = any(action.status == "conflict" for action in self.actions)
-        should_show = self._ui_mode or has_conflicts
-        conflict_btn.setVisible(should_show)
-        if not should_show and self.proxy.status_filter == "conflict":
+        self._set_filter_button_visible("conflict", self._ui_mode or has_conflicts)
+        # 无法判断：只有出现这种状态的动作时才显示，平时不占位置
+        has_unknown = any(action.status == "unknown" for action in self.actions)
+        self._set_filter_button_visible("unknown", has_unknown)
+
+    def _set_filter_button_visible(self, value: str, visible: bool) -> None:
+        """显示或隐藏某个筛选按钮。
+
+        如果要隐藏的按钮恰好是当前选中的筛选，就退回默认的「待更新」，
+        否则清单会停在一个已经看不见的筛选上，用户不知道为什么列表变空了。
+        """
+        button = self.filter_buttons.get(value)
+        if button is None:
+            return
+        button.setVisible(visible)
+        if not visible and self.proxy.status_filter == value:
             self._apply_status_filter("transfer")
 
     def populate(self, actions: list[ActionDiffItem], selected_paths: set[str] | None = None) -> None:
@@ -936,6 +954,10 @@ class ActionDiffPanel(QWidget):
             "different": sum(action.status == "different" for action in self.actions),
             "conflict": sum(action.status == "conflict" for action in self.actions),
             "same": sum(action.status == "same" for action in self.actions),
+            # 下面两项对应新增的按钮；有了它们，除「待更新」外各项数字加起来正好等于「全部」
+            # （「待更新」是「新增 + 内容变更」里真正能传的部分，和其他项有重叠，不参与相加）
+            "only_right": sum(action.status == "only_right" for action in self.actions),
+            "unknown": sum(action.status == "unknown" for action in self.actions),
             "all": len(self.actions),
         }
         for value, button in self.filter_buttons.items():

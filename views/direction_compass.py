@@ -67,7 +67,15 @@ class DirectionCompass(QWidget):
         # 控件的整棵子树，8 个方向按钮将收不到任何真实鼠标点击（程序化 .click() 不受
         # 影响，因此单元测试测不出来）。空白区域的鼠标事件由 QWidget 默认 ignore()
         # 冒泡回画布，按钮/空白处拖放目标也都会沿父链找到 acceptDrops 的画布。
-        self.setStyleSheet("background:transparent;")
+        #
+        # 透明背景只作用于罗盘这一层本身（用对象名 + ID 选择器 #directionCompass 限定）。
+        # 以前写的是不带选择器的 "background:transparent;"，在 Qt 里它相当于 "* { ... }"，
+        # 会连带作用到下面 8 个方向按钮；而且它离按钮更近，优先级比主窗口样式表还高，
+        # 结果按钮「选中」时的金色底、「悬停」时的半透明金底都被盖成了透明：
+        # 当前方向的文字变成深色，底色却没画出来，几乎看不见。
+        # 按钮自己的透明底已在主窗口样式表 QPushButton[compassButton="true"] 里写明，不受影响。
+        self.setObjectName("directionCompass")
+        self.setStyleSheet("#directionCompass { background: transparent; }")
         self._user_visible = True
         self._context_valid = False
 
