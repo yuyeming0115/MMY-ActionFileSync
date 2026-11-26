@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 from pathlib import Path, PurePosixPath
 
-from PySide6.QtCore import QThread, QTimer, QUrl
+from PySide6.QtCore import QThread, QTimer, QUrl, Qt
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
 
@@ -21,6 +21,7 @@ from services.backup_service import BackupService, default_backup_dir
 from services.transfer_service import TransferService
 from utils.cancel_token import CancellationToken
 from utils.hash_utils import HashCache
+from utils.svn_status import SvnCheckResult, check_local_changes
 from utils.path_matcher import (
     find_same_name_folder,
     folder_names_match,
@@ -298,6 +299,26 @@ class MainController(MainWindow):
         matched = normalize_path(matched)
         self.transfer_panel.append_log(f"已在常用目录中找到同名文件夹: {matched}", "info")
         return matched
+
+    def _check_svn_local_changes(self) -> SvnCheckResult:
+        """检查目标目录里有哪些文件在 SVN 有未提交的修改，并把结果写进日志。
+
+        检查一般不到 1 秒；期间鼠标显示为等待状态，最多等 15 秒，超时就跳过。
+        """
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            result = check_local_changes(self.state.right_root_path)
+        finally:
+            # 不管检查成功还是出错，都要把鼠标恢复正常
+            QApplication.restoreOverrideCursor()
+        if result.note:
+            self.transfer_panel.append_log(result.note, "info")
+        if result.changes:
+            self.transfer_panel.append_log(
+                f"SVN 检查：目标目录里有 {len(result.changes)} 个文件存在未提交的修改，请在确认窗口中留意。",
+                "warning",
+            )
+        return result
 
     def _on_preview_path_dropped(self, role: str, path: str) -> None:
         """预览画布拖入目录：按 role 更新对应来源/目标目录并触发对比。"""
@@ -708,6 +729,8 @@ class MainController(MainWindow):
         backup_enabled, backup_dir = self.source_target_bar.backup_config()
         is_ui_mode = self.state.sync_options.mode == SYNC_MODE_UI
         target_map, dimension_mismatches = self._build_transfer_metadata()
+        # 覆盖前检查 SVN 本地修改（只读、不联网）；找不到 svn 命令时自动跳过，不影响传输
+        svn_result = self._check_svn_local_changes()
         dialog = TransferPreviewDialog(
             self.state.left_root_path,
             self.state.right_root_path,
@@ -723,6 +746,8 @@ class MainController(MainWindow):
             ui_mode=is_ui_mode,
             # 来源和目标不同名时，确认窗口会显示红字并要求勾选「我已确认」
             name_mismatch=self._target_name_mismatch(),
+            svn_changes=svn_result.changes,
+            svn_note=svn_result.note,
         )
         try:
             accepted = dialog.exec() == QDialog.DialogCode.Accepted

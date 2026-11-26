@@ -570,6 +570,57 @@ class UiWorkflowTests(unittest.TestCase):
         self.assertEqual(colors[0], colors[1])
         self._dispose(window)
 
+    def test_transfer_preview_flags_svn_uncommitted_changes(self) -> None:
+        """要覆盖的文件在 SVN 有未提交修改：红字提醒；没开备份时还必须勾选确认才能开始。"""
+        from utils.svn_status import normalize_key
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "src" / "503094"
+            target = root / "svn" / "503094"
+            relative = "NW/attack/attack_001.png"
+            for base, data in ((source, b"new"), (target, b"old")):
+                (base / relative).parent.mkdir(parents=True)
+                (base / relative).write_bytes(data)
+            changes = {normalize_key(target / relative): "已修改未提交"}
+            action_map = {relative: "NW/attack"}
+
+            # 开着备份：只提醒，不拦
+            with_backup = TransferPreviewDialog(
+                str(source), str(target), [relative], action_map,
+                backup_enabled=True, backup_dir=str(root / "bk"), svn_changes=changes,
+            )
+            self.assertIn("SVN", with_backup.tree.topLevelItem(0).child(0).text(2))
+            self.assertFalse(with_backup.svn_warning_label.isHidden())
+            self.assertIn("可以找回", with_backup.svn_warning_label.text())
+            self.assertTrue(with_backup.svn_confirm_checkbox.isHidden())
+            self.assertTrue(with_backup.confirm_button.isEnabled())
+
+            # 没开备份：必须勾选「我已确认可以覆盖」
+            no_backup = TransferPreviewDialog(
+                str(source), str(target), [relative], action_map, backup_enabled=False, svn_changes=changes,
+            )
+            self.assertIn("无法找回", no_backup.svn_warning_label.text())
+            self.assertFalse(no_backup.svn_confirm_checkbox.isHidden())
+            self.assertFalse(no_backup.confirm_button.isEnabled())
+            no_backup.svn_confirm_checkbox.setChecked(True)
+            self.assertTrue(no_backup.confirm_button.isEnabled())
+            # 取消勾选这个文件：提醒和确认框都消失
+            no_backup.tree.topLevelItem(0).child(0).setCheckState(0, Qt.Unchecked)
+            self.assertTrue(no_backup.svn_warning_label.isHidden())
+            self.assertTrue(no_backup.svn_confirm_checkbox.isHidden())
+
+            # 检查被跳过：灰字说明原因，不影响开始传输
+            skipped = TransferPreviewDialog(
+                str(source), str(target), [relative], action_map, svn_note="未检测到 SVN 命令行工具，已跳过本地修改检查",
+            )
+            self.assertFalse(skipped.svn_note_label.isHidden())
+            self.assertIn("未检测到", skipped.svn_note_label.text())
+            self.assertTrue(skipped.svn_warning_label.isHidden())
+            self.assertTrue(skipped.confirm_button.isEnabled())
+            for dialog in (with_backup, no_backup, skipped):
+                self._dispose(dialog)
+
     def test_jump_to_action_relaxes_filter_and_selects_row(self) -> None:
         actions = [
             self._make_direction_action("NW", "idle", "different"),

@@ -22,12 +22,15 @@ from PySide6.QtWidgets import (
 from services.atlas_scan_service import ATLAS_PLIST, ATLAS_PNG
 from services.transfer_service import TransferService
 from utils.app_info import create_app_settings
+from utils.svn_status import normalize_key
 
 
 COLUMN_COUNT = 4
 DEFAULT_COLUMN_WIDTHS = [240, 540, 110, 90]
 ROLE_EXTRA_NEW = Qt.UserRole + 1
 ROLE_DIM_MISMATCH = Qt.UserRole + 2
+# 记在「状态」列上：这个文件在 SVN 里有未提交的修改（True / False）
+ROLE_SVN_CHANGED = Qt.UserRole + 3
 EXTRA_TO_TARGET_DARK_BG = QColor("#ff6b5e")
 EXTRA_TO_TARGET_LIGHT_BG = QColor("#d32f2f")
 DIM_MISMATCH_FG = QColor("#ff9800")
@@ -50,8 +53,14 @@ class TransferPreviewDialog(QDialog):
         expand_atlas: bool = True,
         ui_mode: bool = False,
         name_mismatch: tuple[str, str] | None = None,
+        svn_changes: dict[str, str] | None = None,
+        svn_note: str = "",
     ) -> None:
-        """name_mismatch: 来源和目标文件夹名不同时传入 (来源名, 目标名)，窗口会要求额外确认。"""
+        """
+        name_mismatch: 来源和目标文件夹名不同时传入 (来源名, 目标名)，窗口会要求额外确认。
+        svn_changes: SVN 里有未提交修改的文件 {normalize_key(完整路径): 中文说明}，来自 utils.svn_status。
+        svn_note: SVN 检查被跳过时的原因（比如没装命令行工具），会用灰字显示。
+        """
         super().__init__(parent)
         self.setWindowTitle("确认传输范围")
         self.resize(1040, 620)
@@ -79,6 +88,8 @@ class TransferPreviewDialog(QDialog):
         self._extra_fg = self._pick_extra_foreground()
         # 当前勾选的文件数，由 _update_summary 更新，_sync_confirm_button 用它判断按钮能不能点
         self._file_count = 0
+        # 当前勾选的文件里，有几个在 SVN 里有未提交修改（_update_summary 更新）
+        self._svn_changed_count = 0
 
         layout = QVBoxLayout(self)
         heading = QLabel("请确认将从来源复制到目标的文件。可以取消动作或单个文件。")
@@ -117,6 +128,22 @@ class TransferPreviewDialog(QDialog):
             self.name_mismatch_label.setVisible(False)
             self.name_mismatch_checkbox.setVisible(False)
 
+        # —— SVN 未提交修改的提醒 ——
+        # 要覆盖的文件如果在 SVN 里有别人（或自己之前）改过但还没提交的内容，覆盖后这些内容就没了。
+        # 开着「覆盖前备份」时只提醒（备份 zip 里能找回）；备份关着时还必须勾选确认框才能开始。
+        self._svn_changes = svn_changes or {}
+        self.svn_warning_label = QLabel()
+        self.svn_warning_label.setStyleSheet(f"color: {self._extra_fg.name()}; font-weight: 600;")
+        self.svn_warning_label.setWordWrap(True)
+        self.svn_warning_label.setVisible(False)
+        self.svn_confirm_checkbox = QCheckBox("我已确认可以覆盖这些未提交的修改（覆盖后无法找回）")
+        self.svn_confirm_checkbox.setVisible(False)
+        # 检查被跳过时的说明（灰字，不影响传输）
+        self.svn_note_label = QLabel(f"ℹ {svn_note}" if svn_note else "")
+        self.svn_note_label.setProperty("secondaryText", True)
+        self.svn_note_label.setWordWrap(True)
+        self.svn_note_label.setVisible(bool(svn_note))
+
         layout.addWidget(heading)
         layout.addWidget(self.name_mismatch_label)
         layout.addWidget(self.name_mismatch_checkbox)
@@ -124,6 +151,9 @@ class TransferPreviewDialog(QDialog):
         layout.addWidget(self.backup_hint_label)
         layout.addWidget(self.extra_warning_label)
         layout.addWidget(self.dimension_warning_label)
+        layout.addWidget(self.svn_warning_label)
+        layout.addWidget(self.svn_confirm_checkbox)
+        layout.addWidget(self.svn_note_label)
 
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["动作 / 文件", "目标位置", "状态", "大小"])
@@ -158,6 +188,7 @@ class TransferPreviewDialog(QDialog):
         self.cancel_button.clicked.connect(self.reject)
         # 勾选或取消确认框时，重新判断「开始传输」能不能点
         self.name_mismatch_checkbox.toggled.connect(lambda _checked: self._sync_confirm_button())
+        self.svn_confirm_checkbox.toggled.connect(lambda _checked: self._sync_confirm_button())
         self._update_summary()
 
     def _pick_extra_foreground(self) -> QColor:
@@ -333,6 +364,14 @@ class TransferPreviewDialog(QDialog):
                         child.setToolTip(2, "强提示：目标 SVN 已有该动作但无此同名文件，传输后将比 SVN 多出此文件")
                     else:
                         child.setText(2, "覆盖" if will_overwrite else "新增")
+                    # 要覆盖的文件在 SVN 里有未提交修改：状态后面加红字提示
+                    svn_label = self._svn_changes.get(normalize_key(target), "") if will_overwrite else ""
+                    if svn_label:
+                        child.setText(2, f"{child.text(2)} · ⚠SVN{svn_label}")
+                        child.setForeground(2, self._extra_fg)
+                        child.setFont(2, bold_font)
+                        child.setToolTip(2, f"这个文件在 SVN 里{svn_label}，覆盖后这些修改会被替换")
+                    child.setData(2, ROLE_SVN_CHANGED, bool(svn_label))
                     child.setText(3, self._format_size(size_bytes))
                     child.setData(0, Qt.UserRole, relative_path)
                     child.setData(2, Qt.UserRole, will_overwrite)
@@ -411,6 +450,7 @@ class TransferPreviewDialog(QDialog):
         extra_new_count = 0
         extra_action_count = 0
         dim_mismatch_count = 0
+        svn_changed_count = 0
         bold_font = QFont(self.tree.font())
         bold_font.setBold(True)
         for group_index in range(self.tree.topLevelItemCount()):
@@ -429,6 +469,8 @@ class TransferPreviewDialog(QDialog):
                     group_extra += 1
                 if bool(child.data(2, ROLE_DIM_MISMATCH)):
                     dim_mismatch_count += 1
+                if bool(child.data(2, ROLE_SVN_CHANGED)):
+                    svn_changed_count += 1
                 total_bytes += int(child.data(3, Qt.UserRole) or 0)
             action_count += int(group_has_selection)
             extra_new_count += group_extra
@@ -474,14 +516,44 @@ class TransferPreviewDialog(QDialog):
         else:
             self.dimension_warning_label.clear()
             self.dimension_warning_label.setVisible(False)
+        self._update_svn_warning(svn_changed_count)
         self._file_count = file_count
         self._sync_confirm_button()
 
+    def _update_svn_warning(self, count: int) -> None:
+        """根据「勾选的文件里有几个在 SVN 有未提交修改」更新红字提醒和确认框。"""
+        self._svn_changed_count = count
+        if count:
+            if self._backup_enabled:
+                tail = "覆盖前备份会先把它们打包进 zip，需要时可以找回。"
+            else:
+                tail = (
+                    "「覆盖前备份 SVN 旧文件」没有开启，覆盖后这些修改无法找回！"
+                    "建议先在 TortoiseSVN 里确认或提交，或者开启覆盖前备份。"
+                )
+            self.svn_warning_label.setText(
+                f"⚠ 有 {count} 个要覆盖的文件在 SVN 里有未提交的修改（可能是同事或你自己之前改的），覆盖后会被替换。{tail}"
+            )
+            self.svn_warning_label.setVisible(True)
+        else:
+            self.svn_warning_label.clear()
+            self.svn_warning_label.setVisible(False)
+        # 只有「有未提交修改」而且「没开备份」时，才需要额外勾选确认
+        self.svn_confirm_checkbox.setVisible(count > 0 and not self._backup_enabled)
+
     def _sync_confirm_button(self) -> None:
-        """「开始传输」能不能点：至少勾了 1 个文件；目标不同名时还必须先勾选确认框。"""
-        needs_confirm = bool(self._name_mismatch)
-        confirmed = self.name_mismatch_checkbox.isChecked()
-        self.confirm_button.setEnabled(self._file_count > 0 and (not needs_confirm or confirmed))
+        """「开始传输」能不能点：
+        - 至少勾了 1 个文件；
+        - 目标与来源不同名时，必须勾选「我已确认目标目录无误」；
+        - 要覆盖 SVN 未提交的修改、又没开备份时，必须勾选「我已确认可以覆盖」。
+        """
+        can_start = self._file_count > 0
+        if self._name_mismatch and not self.name_mismatch_checkbox.isChecked():
+            can_start = False
+        needs_svn_confirm = self._svn_changed_count > 0 and not self._backup_enabled
+        if needs_svn_confirm and not self.svn_confirm_checkbox.isChecked():
+            can_start = False
+        self.confirm_button.setEnabled(can_start)
 
     @staticmethod
     def _format_size(size: int) -> str:
