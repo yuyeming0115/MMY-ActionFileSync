@@ -4,7 +4,7 @@ from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QSize, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -381,14 +381,16 @@ class BackupConfigBar(QFrame):
         layout.setContentsMargins(8, 3, 8, 3)
         layout.setSpacing(6)
 
-        self.enabled_checkbox = _BackupToggleCheckBox("传输前备份zip")
+        # 以前叫「传输前备份zip」，又放在来源下面，容易误以为备份的是来源文件。
+        # 实际备份的是目标（SVN）里即将被覆盖的旧文件，所以文字直接写明。
+        self.enabled_checkbox = _BackupToggleCheckBox("覆盖前备份 SVN 旧文件")
         self.enabled_checkbox.setProperty("backupToggle", True)
         self.enabled_checkbox.setChecked(True)
         self.enabled_checkbox.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         self.enabled_checkbox.setToolTip(
-            "启用后，在每次点击确认「开始传输」且正式覆盖前，自动将被覆盖的目标旧文件打包为回滚 zip"
+            "启用后，每次确认「开始传输」、正式覆盖前，会先把目标（SVN）里将被覆盖的旧文件打包成 zip，需要时可以找回"
         )
-        self.enabled_checkbox.setAccessibleName("传输前备份zip")
+        self.enabled_checkbox.setAccessibleName("覆盖前备份 SVN 旧文件")
 
         self.path_edit = DropPathEdit(
             read_only=False,
@@ -638,10 +640,30 @@ class SourceTargetBar(QWidget):
         self.refresh_button = QPushButton("刷新对比")
         self.cancel_button = QPushButton("取消")
         self.cancel_button.setVisible(False)
-        self.redundancy_button = QPushButton("冗余帧扫描")
-        self.redundancy_button.setToolTip("扫描目录里多余朝向的冗余动作帧，确认后整体移动到备份目录")
-        self.redundancy_button.setAccessibleName("冗余帧扫描")
-        self.clear_button = QPushButton("清空")
+        # —— 「工具」菜单：放平时不常用的操作 ——
+        # 以前「冗余帧扫描」「清空」是两个独立按钮，「清空」还紧挨着「刷新对比」，容易误点。
+        # 现在收进一个下拉菜单，顶部只留一个「工具」按钮。
+        # 菜单项用 QAction（菜单里的一项），它和按钮一样有 setEnabled / setVisible / triggered（被点击）。
+        self.tools_menu = QMenu(self)
+        self.redundancy_action = QAction("冗余帧扫描", self)
+        self.redundancy_action.setToolTip("扫描目录里多余朝向的冗余动作帧，确认后整体移动到备份目录")
+        self.open_backup_dir_action = QAction("打开备份目录", self)
+        self.open_backup_dir_action.setToolTip("在文件管理器中打开覆盖前备份 zip 所在的目录")
+        self.clear_action = QAction("清空界面", self)
+        self.clear_action.setToolTip("清空来源、目标和清单显示；不会忘记最近目录、常用目录和备份设置")
+        self.tools_menu.addAction(self.redundancy_action)
+        self.tools_menu.addAction(self.open_backup_dir_action)
+        self.tools_menu.addSeparator()  # 分隔线：把「清空界面」和其他工具隔开，减少误点
+        self.tools_menu.addAction(self.clear_action)
+        # 菜单项默认不显示悬停提示，打开这个开关后才会显示上面写的 setToolTip
+        self.tools_menu.setToolTipsVisible(True)
+        self.tools_button = QToolButton()
+        self.tools_button.setText("工具")
+        self.tools_button.setMenu(self.tools_menu)
+        # InstantPopup：点一下按钮就直接弹出菜单（而不是要点按钮旁边的小箭头）
+        self.tools_button.setPopupMode(QToolButton.InstantPopup)
+        self.tools_button.setToolTip("冗余帧扫描、打开备份目录、清空界面")
+        self.tools_button.setAccessibleName("工具菜单")
         toolbar.addWidget(title)
         toolbar.addSpacing(8)
         toolbar.addWidget(self.mode_auto_button)
@@ -651,8 +673,7 @@ class SourceTargetBar(QWidget):
         toolbar.addStretch(1)
         toolbar.addWidget(self.refresh_button)
         toolbar.addWidget(self.cancel_button)
-        toolbar.addWidget(self.redundancy_button)
-        toolbar.addWidget(self.clear_button)
+        toolbar.addWidget(self.tools_button)
 
         path_grid = QGridLayout()
         path_grid.setContentsMargins(0, 0, 0, 0)
@@ -709,8 +730,12 @@ class SourceTargetBar(QWidget):
         self.pinned_target_bar.move_requested.connect(self.move_pinned_target_requested.emit)
         self.refresh_button.clicked.connect(self.refresh_requested.emit)
         self.cancel_button.clicked.connect(self.cancel_requested.emit)
-        self.clear_button.clicked.connect(self.clear_requested.emit)
-        self.redundancy_button.clicked.connect(self.redundancy_scan_requested.emit)
+        # 菜单项被点击（triggered）时，发出和以前按钮一样的信号，控制器那边不用改
+        self.clear_action.triggered.connect(lambda _checked=False: self.clear_requested.emit())
+        self.redundancy_action.triggered.connect(lambda _checked=False: self.redundancy_scan_requested.emit())
+        self.open_backup_dir_action.triggered.connect(
+            lambda _checked=False: self.open_backup_dir_requested.emit(self.backup_bar.backup_dir())
+        )
 
     def set_paths(self, source: str, target: str) -> None:
         self.source_field.set_path(source)
@@ -757,8 +782,9 @@ class SourceTargetBar(QWidget):
         self.pinned_target_bar.setEnabled(not busy)
         self.refresh_button.setVisible(not busy)
         self.cancel_button.setVisible(busy)
-        self.clear_button.setEnabled(not busy)
-        self.redundancy_button.setEnabled(not busy)
+        # 扫描或传输进行中：不能清空界面、不能开冗余扫描；「打开备份目录」只是看看，不受影响
+        self.clear_action.setEnabled(not busy)
+        self.redundancy_action.setEnabled(not busy)
 
     def sync_options(self) -> SyncOptions:
         mode = SYNC_MODE_UI if self.mode_ui_button.isChecked() else SYNC_MODE_AUTO
@@ -788,7 +814,8 @@ class SourceTargetBar(QWidget):
 
     def _apply_mode_chrome(self, is_ui: bool) -> None:
         self.ui_option_bar.setVisible(is_ui)
-        self.redundancy_button.setVisible(not is_ui)
+        # UI 资源模式没有朝向概念，菜单里不显示「冗余帧扫描」
+        self.redundancy_action.setVisible(not is_ui)
         self.source_field.set_title("来源｜UI 修改目录" if is_ui else "来源｜新动作目录")
 
     def _on_sync_options_ui_changed(self) -> None:

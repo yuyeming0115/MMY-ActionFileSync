@@ -183,11 +183,10 @@ class ActionDiffPanel(QWidget):
         self.select_visible_button = QPushButton("全选当前结果")
         self.select_changed_button = QPushButton("仅勾选有变更")
         self.select_changed_button.setToolTip("只勾选所有有变更动作的文件，替换当前选择")
-        self.clear_selection_button = QPushButton("清空选择")
+        # 「清空选择」只保留底部挨着「传输预览并开始」的那一个，这里不再重复放
         search_row.addWidget(self.search_edit, 1)
         search_row.addWidget(self.select_visible_button)
         search_row.addWidget(self.select_changed_button)
-        search_row.addWidget(self.clear_selection_button)
 
         self.direction_buttons_row, self.direction_buttons_layout = self._make_button_row("朝向快捷选择")
         self.direction_buttons_row.hide()
@@ -234,7 +233,6 @@ class ActionDiffPanel(QWidget):
         self.search_edit.textChanged.connect(self._on_search_changed)
         self.select_visible_button.clicked.connect(self.select_visible)
         self.select_changed_button.clicked.connect(self.select_changed)
-        self.clear_selection_button.clicked.connect(self.clear_selection)
         self.model.itemChanged.connect(self._on_item_changed)
         self.view.expanded.connect(self._on_expanded)
         self.view.selectionModel().currentChanged.connect(self._on_current_changed)
@@ -630,7 +628,6 @@ class ActionDiffPanel(QWidget):
             button.setEnabled(enabled)
         self.select_visible_button.setEnabled(enabled)
         self.select_changed_button.setEnabled(enabled)
-        self.clear_selection_button.setEnabled(enabled)
 
     def select_visible(self) -> None:
         selected = set(self.selected_paths)

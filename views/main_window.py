@@ -117,14 +117,18 @@ class MainWindow(QMainWindow):
             QFrame[pathRole="target"] QLabel[pathTitle="true"], QLabel[previewRole="target"] {
                 color: #e08a3c; font-weight: 600;
             }
+            /* 来源/目标预览面板：底色统一用中性灰，只用边框颜色（蓝 = 来源，橙 = 目标）区分。
+               以前面板底色是蓝和棕，美术看图时会被底色影响对颜色的判断。 */
             QWidget[previewPanelRole="source"] {
-                background: #1f2d3a;
+                background: #23262a;
                 border: 1px solid #2f5374;
+                border-top: 3px solid #1769aa;
                 border-radius: 6px;
             }
             QWidget[previewPanelRole="target"] {
-                background: #2a2118;
+                background: #23262a;
                 border: 1px solid #7a4a2a;
+                border-top: 3px solid #a4510b;
                 border-radius: 6px;
             }
             QWidget[previewPanelRole="source"] QLabel,
@@ -381,7 +385,15 @@ class MainWindow(QMainWindow):
             QSlider::handle:horizontal {
                 background: #E8E4D9; border: 1px solid #96A1AD; width: 14px; margin: -5px 0;
             }
-            QLabel[previewCanvas="true"] { background: #23262a; border: 1px solid #3A3F46; }
+            /* 预览画布：中性深灰。
+               注意：上面有一条「面板里的所有 QLabel 背景透明」的规则，它的写法更具体、优先级更高，
+               以前把画布自己的底色盖掉了，画布于是露出面板的蓝/棕底色。
+               所以这里把「面板里的画布」单独再写一遍，写法更具体，优先级就压过那条透明规则。 */
+            QLabel[previewCanvas="true"],
+            QWidget[previewPanelRole="source"] QLabel[previewCanvas="true"],
+            QWidget[previewPanelRole="target"] QLabel[previewCanvas="true"] {
+                background: #1a1c1f; border: 1px solid #3A3F46;
+            }
             QSplitter::handle:horizontal {
                 background: #3A3F46;
             }

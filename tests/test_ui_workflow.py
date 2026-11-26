@@ -15,7 +15,7 @@ HAS_QT = importlib.util.find_spec("PySide6") is not None
 
 if HAS_QT:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtCore import QEvent, QItemSelectionModel, QSettings, QTimer, Qt
+    from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, QSettings, QTimer, Qt
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QAbstractButton, QApplication, QHeaderView, QMessageBox
     from PIL import Image
@@ -516,6 +516,59 @@ class UiWorkflowTests(unittest.TestCase):
         panel.set_selection_summary(2, 5, 2048)
         self.assertIn("2 个资源", panel.selection_label.text())
         self._dispose(panel)
+
+    def test_tools_menu_holds_rare_actions_and_no_duplicate_clear_selection(self) -> None:
+        """顶部：「冗余帧扫描」「清空」收进「工具」菜单；整个窗口只剩底部一个「清空选择」。"""
+        window = MainWindow()
+        bar = window.source_target_bar
+        menu_texts = [action.text() for action in bar.tools_menu.actions() if not action.isSeparator()]
+        self.assertEqual(menu_texts, ["冗余帧扫描", "打开备份目录", "清空界面"])
+
+        # 顶部不再有单独的「清空」「冗余帧扫描」按钮
+        top_texts = {button.text() for button in bar.findChildren(QAbstractButton)}
+        self.assertNotIn("清空", top_texts)
+        self.assertNotIn("冗余帧扫描", top_texts)
+        # 「清空选择」只剩底部那一个
+        clear_buttons = [b for b in window.findChildren(QAbstractButton) if b.text() == "清空选择"]
+        self.assertEqual(len(clear_buttons), 1)
+
+        # 点菜单项，发出的信号和以前点按钮一样
+        received: list[str] = []
+        bar.redundancy_scan_requested.connect(lambda: received.append("scan"))
+        bar.open_backup_dir_requested.connect(lambda _path: received.append("open"))
+        bar.clear_requested.connect(lambda: received.append("clear"))
+        bar.redundancy_action.trigger()
+        bar.open_backup_dir_action.trigger()
+        bar.clear_action.trigger()
+        self.assertEqual(received, ["scan", "open", "clear"])
+
+        # 扫描/传输进行中：不能清空、不能冗余扫描；打开备份目录不受影响
+        bar.set_busy(True)
+        self.assertFalse(bar.clear_action.isEnabled())
+        self.assertFalse(bar.redundancy_action.isEnabled())
+        self.assertTrue(bar.open_backup_dir_action.isEnabled())
+        bar.set_busy(False)
+        self._dispose(window)
+
+    def test_preview_canvases_use_same_neutral_background(self) -> None:
+        """真实渲染测试：来源、目标两个预览画布的底色相同，而且是中性灰（不偏蓝也不偏棕）。"""
+        window = MainWindow()
+        window.resize(1440, 900)
+        window.show()
+        self.app.processEvents()
+        colors = []
+        for preview in (window.preview_panel.left_preview, window.preview_panel.right_preview):
+            # 截整个预览面板的图，再取画布左侧中间的一个像素（避开居中的提示文字和四角的罗盘）
+            image = preview.grab().toImage()
+            ratio = image.devicePixelRatio() or 1.0
+            point = preview.canvas.mapTo(preview, QPoint(12, preview.canvas.height() // 2))
+            color = image.pixelColor(int(point.x() * ratio), int(point.y() * ratio))
+            rgb = (color.red(), color.green(), color.blue())
+            # 中性灰：红、绿、蓝三个数差不多（以前来源偏蓝相差 27，目标偏棕相差 18）
+            self.assertLessEqual(max(rgb) - min(rgb), 12, f"画布底色不是中性灰: {rgb}")
+            colors.append(rgb)
+        self.assertEqual(colors[0], colors[1])
+        self._dispose(window)
 
     def test_jump_to_action_relaxes_filter_and_selects_row(self) -> None:
         actions = [

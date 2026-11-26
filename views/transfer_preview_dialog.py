@@ -449,7 +449,7 @@ class TransferPreviewDialog(QDialog):
             f"将传输 {action_count} {group_unit} · {file_count} 个文件（覆盖 {overwrite_count} · 新增 {new_count}）· {self._format_size(total_bytes)}"
         )
         if not self._backup_enabled:
-            self.backup_hint_label.setText("传输前备份：未开启（可在顶部工具条勾选“传输前备份zip”）")
+            self.backup_hint_label.setText("传输前备份：未开启（可在顶部勾选“覆盖前备份 SVN 旧文件”）")
         elif file_count == 0:
             self.backup_hint_label.setText(f"传输前备份：已开启 → {self._backup_dir or '未设置目录'}")
         elif overwrite_count == 0:

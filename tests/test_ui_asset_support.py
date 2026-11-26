@@ -358,7 +358,8 @@ class UIWorkflowModeTests(unittest.TestCase):
 
         # 默认处于「动作/图集」模式
         self.assertFalse(controller.source_target_bar.ui_option_bar.isVisible())
-        self.assertTrue(controller.source_target_bar.redundancy_button.isVisible())
+        # 「冗余帧扫描」已收进「工具」菜单，变成菜单项 redundancy_action
+        self.assertTrue(controller.source_target_bar.redundancy_action.isVisible())
         self.assertTrue(controller.preview_panel.play_button.isVisible())
 
         # 切换到「UI资源」模式
@@ -366,7 +367,7 @@ class UIWorkflowModeTests(unittest.TestCase):
         self.app.processEvents()
 
         self.assertTrue(controller.source_target_bar.ui_option_bar.isVisible())
-        self.assertFalse(controller.source_target_bar.redundancy_button.isVisible())
+        self.assertFalse(controller.source_target_bar.redundancy_action.isVisible())
         self.assertFalse(controller.preview_panel.play_button.isVisible())
         self.assertFalse(controller.preview_panel.compass_toggle.isVisible())
         self.assertTrue(controller.action_diff_panel.filter_buttons["conflict"].isVisible())
