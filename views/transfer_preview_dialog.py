@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 
 from services.atlas_scan_service import ATLAS_PLIST, ATLAS_PNG
 from services.transfer_service import TransferService
-from utils.app_info import create_app_settings
+from utils.app_settings import KEY_TRANSFER_PREVIEW_COLUMNS, AppSettings
 from utils.svn_status import normalize_key
 from views.column_tools import install_header_menu, widen_to_fit
 
@@ -249,20 +249,12 @@ class TransferPreviewDialog(QDialog):
         super().done(result)
 
     def _load_column_widths(self) -> list[int]:
-        saved = create_app_settings().value("transferPreview/columnWidths") or []
-        if isinstance(saved, str):
-            saved = [saved]
-        try:
-            widths = [int(value) for value in saved]
-        except (TypeError, ValueError):
-            widths = []
-        if len(widths) == COLUMN_COUNT and all(width > 0 for width in widths):
-            return widths
-        return list(DEFAULT_COLUMN_WIDTHS)
+        # 读不到或列数不对时，AppSettings 会自动返回默认列宽
+        return AppSettings().column_widths(KEY_TRANSFER_PREVIEW_COLUMNS, COLUMN_COUNT, DEFAULT_COLUMN_WIDTHS)
 
     def _save_column_widths(self) -> None:
         widths = [self.tree.columnWidth(column) for column in range(COLUMN_COUNT)]
-        create_app_settings().setValue("transferPreview/columnWidths", widths)
+        AppSettings().save_column_widths(KEY_TRANSFER_PREVIEW_COLUMNS, widths)
 
     def selected_paths(self) -> list[str]:
         paths: list[str] = []

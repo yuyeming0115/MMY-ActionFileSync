@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from services.redundancy_service import MoveOutcome, RedundancyItem
-from utils.app_info import create_app_settings
+from utils.app_settings import KEY_REDUNDANCY_COLUMNS, AppSettings
 from utils.cancel_token import CancellationToken
 from views.source_target_bar import DropPathEdit
 from workers.redundancy_worker import RedundancyMoveWorker, RedundancyScanWorker
@@ -39,7 +39,7 @@ class RedundancyDialog(QDialog):
 
     def __init__(self, default_root: str = "", parent=None) -> None:
         super().__init__(parent)
-        self.settings = create_app_settings()
+        self.settings = AppSettings()
         self.setWindowTitle("冗余帧扫描")
         self.resize(1020, 640)
         self._items: list[RedundancyItem] = []
@@ -59,7 +59,7 @@ class RedundancyDialog(QDialog):
         scan_row = QHBoxLayout()
         scan_row.addWidget(QLabel("扫描目录"))
         self.root_edit = DropPathEdit()
-        self.root_edit.setText(default_root or str(self.settings.value("redundancy/lastRoot", "") or ""))
+        self.root_edit.setText(default_root or self.settings.redundancy_text("lastRoot"))
         self.root_button = QToolButton()
         self.root_button.setIcon(self.style().standardIcon(QStyle.SP_DirOpenIcon))
         self.root_button.setToolTip("选择目录")
@@ -69,12 +69,12 @@ class RedundancyDialog(QDialog):
 
         rule_row = QHBoxLayout()
         rule_row.addWidget(QLabel("冗余朝向"))
-        self.directions_edit = QLineEdit(self._load_setting("redundancy/directions", DEFAULT_DIRECTIONS))
+        self.directions_edit = QLineEdit(self.settings.redundancy_text("directions", DEFAULT_DIRECTIONS))
         self.directions_edit.setToolTip("这些朝向下、保留动作以外的动作目录会被判为冗余，逗号分隔")
         rule_row.addWidget(self.directions_edit, 1)
         rule_row.addSpacing(12)
         rule_row.addWidget(QLabel("保留动作"))
-        self.keep_edit = QLineEdit(self._load_setting("redundancy/keepActions", DEFAULT_KEEP_ACTIONS))
+        self.keep_edit = QLineEdit(self.settings.redundancy_text("keepActions", DEFAULT_KEEP_ACTIONS))
         self.keep_edit.setToolTip("冗余朝向里需要保留的动作目录，逗号分隔")
         rule_row.addWidget(self.keep_edit, 1)
 
@@ -110,7 +110,7 @@ class RedundancyDialog(QDialog):
         backup_row.addWidget(QLabel("备份目录"))
         self.backup_edit = DropPathEdit()
         self.backup_edit.setPlaceholderText("选择备份目录（冗余动作整体移入，保留原结构，可找回）")
-        self.backup_edit.setText(str(self.settings.value("redundancy/backupRoot", "") or ""))
+        self.backup_edit.setText(self.settings.redundancy_text("backupRoot"))
         self.backup_button = QToolButton()
         self.backup_button.setIcon(self.style().standardIcon(QStyle.SP_DirOpenIcon))
         self.backup_button.setToolTip("选择备份目录")
@@ -247,7 +247,7 @@ class RedundancyDialog(QDialog):
         )
         if reply != QMessageBox.Yes:
             return
-        self.settings.setValue("redundancy/backupRoot", backup)
+        self.settings.save_redundancy_text("backupRoot", backup)
         self._moving = True
         self._move_errors = []
         self._moved_paths = set()
@@ -411,31 +411,23 @@ class RedundancyDialog(QDialog):
         self.backup_edit.setText(path)
 
     def _persist_settings(self) -> None:
-        self.settings.setValue("redundancy/directions", self.directions_edit.text())
-        self.settings.setValue("redundancy/keepActions", self.keep_edit.text())
-        self.settings.setValue("redundancy/backupRoot", self.backup_edit.text())
+        self.settings.save_redundancy_text("directions", self.directions_edit.text())
+        self.settings.save_redundancy_text("keepActions", self.keep_edit.text())
+        self.settings.save_redundancy_text("backupRoot", self.backup_edit.text())
         if self._scanned_root:
-            self.settings.setValue("redundancy/lastRoot", self._scanned_root)
-        self.settings.setValue(
-            "redundancyDialog/columnWidths",
+            self.settings.save_redundancy_text("lastRoot", self._scanned_root)
+        self.settings.save_column_widths(
+            KEY_REDUNDANCY_COLUMNS,
             [self.tree.columnWidth(column) for column in range(COLUMN_COUNT - 1)],
         )
         self.settings.sync()
 
     def _load_setting(self, key: str, default: str) -> str:
-        return str(self.settings.value(key, default) or default)
+        # 旧写法兼容：key 形如 "redundancy/directions"，取斜杠后面的名字交给 AppSettings
+        return self.settings.redundancy_text(key.split("/", 1)[-1], default)
 
     def _load_column_widths(self) -> list[int]:
-        saved = self.settings.value("redundancyDialog/columnWidths") or []
-        if isinstance(saved, str):
-            saved = [saved]
-        try:
-            widths = [int(value) for value in saved]
-        except (TypeError, ValueError):
-            widths = []
-        if len(widths) == COLUMN_COUNT - 1 and all(width > 0 for width in widths):
-            return widths
-        return list(DEFAULT_COLUMN_WIDTHS)
+        return self.settings.column_widths(KEY_REDUNDANCY_COLUMNS, COLUMN_COUNT - 1, DEFAULT_COLUMN_WIDTHS)
 
     def _run_worker(self, worker, finished, failed) -> None:
         thread = QThread(self)

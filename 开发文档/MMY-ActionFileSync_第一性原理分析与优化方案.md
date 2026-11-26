@@ -191,7 +191,7 @@
 ### 阶段 2 待办清单
 
 - [x] 2-1 抽出「勾选状态仓库」`models/selection_store.py`:勾选状态只存一份,AppState 与动作清单共用
-- [ ] 2-2 设置读写集中到一处(目前分散在 MainWindow 与 MainController 的 closeEvent 等多处)
+- [x] 2-2 设置读写集中到一处:`utils/app_settings.py`,界面和控制器只调用它的方法(有测试检查,不允许再直接写 settings.value)
 - [ ] 2-3 拆分 MainController:扫描协调、传输协调、目标目录防错各自独立;控制器改为「组合窗口」而不是「继承窗口」
 
 ## 七、待核实事项

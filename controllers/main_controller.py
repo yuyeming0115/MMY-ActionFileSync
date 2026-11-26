@@ -22,6 +22,7 @@ from services.transfer_service import TransferService
 from utils.cancel_token import CancellationToken
 from utils.hash_utils import HashCache
 from utils.svn_status import SvnCheckResult, check_local_changes
+from utils.app_settings import parse_bool
 from utils.path_matcher import (
     find_same_name_folder,
     folder_names_match,
@@ -171,9 +172,7 @@ class MainController(MainWindow):
 
         self.state.left_root_path = source_path
         self.state.right_root_path = final_target
-        self.settings.setValue("paths/source", source_path)
-        self.settings.setValue("paths/target", final_target)
-        self.settings.sync()
+        self.settings.save_last_paths(source_path, final_target)
         if self.source_target_bar.paths() != (source_path, final_target):
             self.source_target_bar.set_paths(source_path, final_target)
         # 每次路径变化后都检查一次：来源和目标不同名就在目标框右上角报警
@@ -220,10 +219,10 @@ class MainController(MainWindow):
         return current_target
 
     def _target_root(self) -> str:
-        return str(self.settings.value("paths/target_root", "") or "")
+        return self.settings.target_root()
 
     def _save_target_root(self, root: str) -> None:
-        self.settings.setValue("paths/target_root", root)
+        self.settings.save_target_root(root)
 
     # ------------------------------------------------------------------
     # 目标目录防错：来源和目标文件夹名不一致时报警，并提供一键修正
@@ -330,21 +329,13 @@ class MainController(MainWindow):
 
     def _append_recent(self, role: str, path: str) -> None:
         """把目录追加到对应角色的最近列表（去重、最多保留 10 条、最新在前）。"""
-        if not path:
-            return
-        key = f"paths/recent_{role}"
-        recent = self.settings.value(key, []) or []
-        if isinstance(recent, str):
-            recent = [recent]
-        recent = [p for p in recent if p != path]
-        recent.insert(0, path)
-        self.settings.setValue(key, recent[:10])
+        self.settings.add_recent_path(role, path)
 
     def _refresh_recent_menus(self) -> None:
         """从持久化读取最近目录列表并刷新来源/目标下拉菜单。"""
         self.source_target_bar.set_recent_paths(
-            self.settings.value("paths/recent_source", []) or [],
-            self.settings.value("paths/recent_target", []) or [],
+            self.settings.recent_paths("source"),
+            self.settings.recent_paths("target"),
         )
 
     def switch_to_pinned_target(self, path: str) -> None:
@@ -439,8 +430,7 @@ class MainController(MainWindow):
         self.source_target_bar.set_pinned_targets(self._pinned_targets)
 
     def _save_pinned_targets(self) -> None:
-        self.settings.setValue("paths/pinned_target_json", serialize_pinned_paths(self._pinned_targets))
-        self.settings.sync()
+        self.settings.save_pinned_targets(self._pinned_targets)
 
     def open_redundancy_scan(self) -> None:
         """打开冗余帧扫描工具；若在工具里移动了来源目录下的文件，回来后刷新对比。"""
@@ -948,14 +938,13 @@ class MainController(MainWindow):
         self._update_target_name_check()
 
     def _restore_recent_paths(self) -> None:
-        source = normalize_path(str(self.settings.value("paths/source", "") or ""))
-        target = normalize_path(str(self.settings.value("paths/target", "") or ""))
+        source, target = self.settings.last_paths()
         self.state.left_root_path = source
         self.state.right_root_path = target
         self.source_target_bar.set_paths(source, target)
         self.source_target_bar.refresh_button.setEnabled(bool(source and target))
         self._refresh_recent_menus()
-        self._pinned_targets = load_pinned_paths(self.settings.value("paths/pinned_target_json", None))
+        self._pinned_targets = self.settings.pinned_targets()
         self.source_target_bar.set_pinned_targets(self._pinned_targets)
         self._restore_backup_config()
         self._restore_sync_options()
@@ -965,56 +954,26 @@ class MainController(MainWindow):
             self.source_target_bar.set_scan_status("已恢复上次目录，点击“刷新对比”开始扫描", "idle")
 
     def _restore_sync_options(self) -> None:
-        raw_mode = str(self.settings.value("sync/mode", SYNC_MODE_AUTO) or SYNC_MODE_AUTO)
-        mode = raw_mode if raw_mode in {SYNC_MODE_AUTO, SYNC_MODE_UI} else SYNC_MODE_AUTO
-        raw_strategy = str(self.settings.value("sync/uiMatchStrategy", UI_MATCH_RELATIVE) or UI_MATCH_RELATIVE)
-        strategy = raw_strategy if raw_strategy in {UI_MATCH_RELATIVE, UI_MATCH_FILENAME} else UI_MATCH_RELATIVE
-        overwrite_only = self._parse_bool_setting(
-            self.settings.value("sync/uiOverwriteOnly", True),
-            default=True,
-        )
-        include_non_images = self._parse_bool_setting(
-            self.settings.value("sync/uiIncludeNonImages", False),
-            default=False,
-        )
-        options = SyncOptions(
-            mode=mode,
-            ui_match_strategy=strategy,
-            ui_overwrite_only=overwrite_only,
-            ui_include_non_images=include_non_images,
-        )
+        # 读取和「值不认识就用默认值」的检查都在 AppSettings.sync_options() 里
+        options = self.settings.sync_options()
         self.state.sync_options = options
         self.source_target_bar.set_sync_options(options)
-        is_ui = mode == SYNC_MODE_UI
+        is_ui = options.mode == SYNC_MODE_UI
         self.action_diff_panel.set_ui_mode(is_ui)
         self.preview_panel.set_ui_mode(is_ui)
         self.transfer_panel.set_ui_mode(is_ui)
 
     def _save_sync_options(self, options: SyncOptions) -> None:
-        self.settings.setValue("sync/mode", options.mode)
-        self.settings.setValue("sync/uiMatchStrategy", options.ui_match_strategy)
-        self.settings.setValue("sync/uiOverwriteOnly", bool(options.ui_overwrite_only))
-        self.settings.setValue("sync/uiIncludeNonImages", bool(options.ui_include_non_images))
-        self.settings.sync()
+        self.settings.save_sync_options(options)
 
     def _restore_backup_config(self) -> None:
-        enabled = self._parse_bool_setting(
-            self.settings.value("transfer/autoBackupEnabled", True),
-            default=True,
-        )
-        if self.settings.contains("transfer/backupDir"):
-            raw_dir = str(self.settings.value("transfer/backupDir", "") or "")
-            backup_dir = normalize_path(raw_dir.strip()) if raw_dir.strip() else ""
-        else:
-            backup_dir = default_backup_dir()
+        # 从没设置过备份目录时，用当前系统的默认备份目录
+        enabled, backup_dir = self.settings.backup_config(default_dir=default_backup_dir())
         self.source_target_bar.set_backup_config(enabled, backup_dir)
 
     def _on_backup_config_changed(self, enabled: bool, backup_dir: str, *, sync_settings: bool = True) -> None:
-        self.settings.setValue("transfer/autoBackupEnabled", bool(enabled))
-        normalized = normalize_path(backup_dir.strip()) if backup_dir.strip() else ""
-        self.settings.setValue("transfer/backupDir", normalized)
-        if sync_settings:
-            self.settings.sync()
+        # sync_settings=False：用户正在输入框里打字，先记在内存里，打完再写盘
+        self.settings.save_backup_config(enabled, backup_dir, sync=sync_settings)
 
     def _open_backup_dir(self, path: str) -> None:
         target = (path or "").strip() or self.source_target_bar.backup_config()[1]
@@ -1049,16 +1008,8 @@ class MainController(MainWindow):
 
     @staticmethod
     def _parse_bool_setting(value: object, default: bool = True) -> bool:
-        if value is None:
-            return default
-        if isinstance(value, bool):
-            return value
-        text = str(value).strip().lower()
-        if text in {"true", "1", "yes"}:
-            return True
-        if text in {"false", "0", "no"}:
-            return False
-        return default
+        # 实际的判断逻辑已移到 utils/app_settings.py 的 parse_bool，这里保留旧名字方便旧代码调用
+        return parse_bool(value, default)
 
     def _run_worker(self, worker, finished, failed) -> None:
         thread = QThread(self)

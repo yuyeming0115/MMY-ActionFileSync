@@ -3,7 +3,8 @@ from __future__ import annotations
 from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtWidgets import QMainWindow, QSplitter, QVBoxLayout, QWidget
 
-from utils.app_info import APP_VERSION, create_app_settings
+from utils.app_info import APP_VERSION
+from utils.app_settings import AppSettings
 from views.action_diff_panel import ActionDiffPanel
 from views.preview_panel import PreviewPanel
 from views.source_target_bar import SourceTargetBar
@@ -13,7 +14,8 @@ from views.transfer_panel import TransferPanel
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.settings = create_app_settings()
+        # 所有设置都通过 AppSettings 读写（键名和类型转换都集中在 utils/app_settings.py）
+        self.settings = AppSettings()
         self.setWindowTitle(f"MMY-Tools · Action File Sync v{APP_VERSION}")
         self.resize(1440, 900)
         self.setMinimumSize(1280, 720)
@@ -60,26 +62,27 @@ class MainWindow(QMainWindow):
         self._restore_layout()
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
-        self.settings.setValue("window/geometry", self.saveGeometry())
-        self.settings.setValue("window/splitter", self.main_splitter.saveState())
-        self.settings.setValue("preview/zoom", self.preview_panel.zoom_slider.value())
-        self.settings.setValue("preview/offset_y", self.preview_panel.offset_slider.value())
-        self.settings.setValue("preview/compass_visible", self.preview_panel.compass_visible)
-        self.settings.sync()
+        self.settings.save_window_state(
+            geometry=self.saveGeometry(),
+            splitter=self.main_splitter.saveState(),
+            zoom=self.preview_panel.zoom_slider.value(),
+            offset_y=self.preview_panel.offset_slider.value(),
+            compass_visible=self.preview_panel.compass_visible,
+        )
         super().closeEvent(event)
 
     def _restore_layout(self) -> None:
-        geometry = self.settings.value("window/geometry")
-        if isinstance(geometry, QByteArray):
+        # 没保存过（第一次打开）时返回 None，就保持默认窗口大小和分栏
+        geometry = self.settings.window_geometry()
+        if geometry is not None:
             self.restoreGeometry(geometry)
-        splitter = self.settings.value("window/splitter")
-        if isinstance(splitter, QByteArray):
+        splitter = self.settings.window_splitter()
+        if splitter is not None:
             self.main_splitter.restoreState(splitter)
         self.main_splitter.setHandleWidth(4)
-        self.preview_panel.zoom_slider.setValue(int(self.settings.value("preview/zoom", 100)))
-        self.preview_panel.offset_slider.setValue(int(self.settings.value("preview/offset_y", 50)))
-        compass_visible = self.settings.value("preview/compass_visible", True)
-        self.preview_panel.set_compass_visible(str(compass_visible).lower() == "true")
+        self.preview_panel.zoom_slider.setValue(self.settings.preview_zoom())
+        self.preview_panel.offset_slider.setValue(self.settings.preview_offset_y())
+        self.preview_panel.set_compass_visible(self.settings.compass_visible())
 
     def _apply_style(self) -> None:
         self.setStyleSheet(
