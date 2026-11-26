@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html><head><meta charset="UTF-8"><title>MMY-ActionFileSync 新布局示意</title>
+<style>
+:root{
+--color-bg:#faf9fc;--color-bg-secondary:#ffffff;--color-surface:#f9fafb;--color-surface-active:#e5e7eb;
+--color-border:rgba(0,0,0,.12);--color-border-light:rgba(0,0,0,.06);
+--color-text:#1a1a1a;--color-text-secondary:#5e5e5e;--color-text-muted:#9ca3af;--color-text-on-primary:#ffffff;
+--color-primary:#2563eb;--color-primary-bg:#dbeafe;
+--color-warning:#f59e0b;--color-warning-bg:rgba(245,158,11,.14);--color-warning-border:rgba(245,158,11,.35);--color-warning-text:#92400e;
+--color-info-bg:rgba(59,130,246,.12);--color-info-border:rgba(59,130,246,.3);--color-info-text:#1e40af;
+--color-success-dark:#16a34a;
+--font-sans:'Microsoft YaHei','PingFang SC','Segoe UI',sans-serif;--font-mono:Consolas,'SF Mono',monospace;
+--radius-sm:6px;--radius-md:10px;--radius-pill:17px}
+body{background:var(--color-bg);font-family:var(--font-sans);color:var(--color-text);margin:0;padding:16px;font-size:13px}
+h2{font-size:15px;margin:0 0 10px}
+.win{border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-bg-secondary);overflow:hidden}
+.bar{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--color-border-light);flex-wrap:wrap}
+.seg{display:inline-flex;border:1px solid var(--color-border);border-radius:var(--radius-sm);overflow:hidden}
+.seg button{border:0;background:transparent;padding:4px 10px;font:inherit;color:var(--color-text-secondary);cursor:pointer}
+.seg button.on{background:var(--color-primary-bg);color:var(--color-primary);font-weight:600}
+.path{flex:1;min-width:0;display:flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--color-border);border-radius:var(--radius-sm);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag{font-size:11px;padding:1px 6px;border-radius:var(--radius-sm);background:var(--color-surface-active);color:var(--color-text-secondary)}
+.btn{border:1px solid var(--color-border);background:var(--color-bg-secondary);border-radius:var(--radius-sm);padding:4px 10px;font:inherit;color:var(--color-text);cursor:pointer}
+.primary{background:var(--color-primary);color:var(--color-text-on-primary);border-color:var(--color-primary);font-weight:600}
+.muted{color:var(--color-text-muted)}
+.main{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);min-height:470px}
+.left{border-right:1px solid var(--color-border-light);padding:10px 12px;min-width:0}
+.right{padding:10px 12px;min-width:0;display:flex;flex-direction:column;gap:8px}
+.filters{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.chip{border:1px solid var(--color-border);border-radius:var(--radius-pill);padding:2px 10px;background:transparent;font:inherit;font-size:12px;cursor:pointer;color:var(--color-text-secondary)}
+.chip.on{border-color:var(--color-primary);color:var(--color-primary)}
+input.search{width:100%;box-sizing:border-box;padding:5px 8px;border:1px solid var(--color-border);border-radius:var(--radius-sm);background:var(--color-bg);color:var(--color-text);margin-bottom:8px;font:inherit}
+table{border-collapse:collapse;width:100%}
+th{font-weight:500;color:var(--color-text-muted);font-size:12px;padding:4px;text-align:center}
+th.rowh{text-align:left;color:var(--color-text);cursor:pointer}
+th.colh{cursor:pointer}
+th.colh:hover,th.rowh:hover{color:var(--color-primary)}
+td{padding:2px}
+.cell{display:flex;align-items:center;justify-content:space-between;gap:4px;height:30px;border-radius:var(--radius-sm);padding:0 6px;cursor:pointer;font-family:var(--font-mono);font-size:11px;border:1px solid transparent}
+.c-diff{background:var(--color-warning-bg);color:var(--color-warning-text)}
+.c-new{background:var(--color-info-bg);color:var(--color-info-text)}
+.c-same{background:var(--color-surface);color:var(--color-text-muted)}
+.c-none{background:transparent;color:var(--color-text-muted);border:1px dashed var(--color-border)}
+.cell.cur{border-color:var(--color-primary);box-shadow:0 0 0 1px var(--color-primary)}
+.cell input{margin:0;cursor:pointer}
+.legend{display:flex;gap:12px;margin-top:10px;font-size:11px;color:var(--color-text-secondary);flex-wrap:wrap}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;vertical-align:-1px;margin-right:4px}
+.note{font-size:11px;color:var(--color-text-muted);margin-top:8px;line-height:1.5}
+.canvases{display:grid;grid-template-columns:1fr 1fr;gap:8px;flex:1}
+.cv{border:1px solid var(--color-border-light);border-radius:var(--radius-sm);display:flex;flex-direction:column;min-height:220px}
+.cvh{display:flex;justify-content:space-between;padding:4px 8px;font-size:12px;border-bottom:1px solid var(--color-border-light)}
+.cvb{flex:1;background-color:var(--color-surface);background-image:linear-gradient(45deg,var(--color-surface-active) 25%,transparent 25%),linear-gradient(-45deg,var(--color-surface-active) 25%,transparent 25%),linear-gradient(45deg,transparent 75%,var(--color-surface-active) 75%),linear-gradient(-45deg,transparent 75%,var(--color-surface-active) 75%);background-size:16px 16px;background-position:0 0,0 8px,8px -8px,-8px 0;display:flex;align-items:center;justify-content:center;color:var(--color-text-secondary)}
+.diffbox{border:2px dashed var(--color-warning);padding:18px 26px;border-radius:var(--radius-sm);background:var(--color-bg-secondary)}
+.timeline{display:flex;gap:3px;align-items:center}
+.fr{flex:1;height:18px;border-radius:3px;background:var(--color-surface-active);font-size:10px;display:flex;align-items:center;justify-content:center;color:var(--color-text-muted)}
+.fr.ch{background:var(--color-warning-bg);color:var(--color-warning-text);border:1px solid var(--color-warning-border)}
+.fr.now{outline:2px solid var(--color-primary)}
+.ctrls{display:flex;gap:6px;align-items:center;font-size:12px;flex-wrap:wrap}
+.foot{display:flex;align-items:center;gap:10px;padding:8px 12px;border-top:1px solid var(--color-border-light);flex-wrap:wrap}
+.ok{color:var(--color-success-dark)}
+.callout{font-size:11px;color:var(--color-primary);font-weight:600}
+</style></head><body>
+<h2>新布局示意:顶部一行、矩阵选择、默认看差异、底部只有一个主按钮</h2>
+<div class="win">
+  <div class="bar">
+    <div class="seg"><button class="on">动作/图集</button><button>UI资源</button></div>
+    <div class="path"><span class="tag">来源</span>D:/Work/轩辕剑(昆仑)/monster/503122_宝箱怪/Render_Output/503122</div>
+    <span class="muted">复制到 →</span>
+    <div class="path"><span class="tag">目标 SVN</span>E:/XYJProject/美术资源/动画序列帧/角色输出图_版署/503122</div>
+    <button class="btn">预设 ▾</button>
+    <button class="btn">刷新</button>
+    <button class="btn">工具 ▾</button>
+  </div>
+  <div class="main">
+    <div class="left">
+      <div class="filters" id="filters">
+        <span class="muted" style="font-size:11px;align-self:center">只影响显示:</span>
+        <button class="chip on">有变更 9</button><button class="chip">新增 0</button><button class="chip">已一致 0</button><button class="chip">仅 SVN 有 11</button><button class="chip">全部 20</button>
+      </div>
+      <input class="search" placeholder="搜索动作名,例如 idle">
+      <table id="mx"></table>
+      <div class="legend">
+        <span><i class="sw" style="background:var(--color-warning-bg);border:1px solid var(--color-warning-border)"></i>内容变更 ~帧数</span>
+        <span><i class="sw" style="background:var(--color-info-bg);border:1px solid var(--color-info-border)"></i>新增</span>
+        <span><i class="sw" style="background:var(--color-surface)"></i>已一致 =</span>
+        <span><i class="sw" style="border:1px dashed var(--color-border)"></i>该朝向不存在</span>
+      </div>
+      <div class="note">点格子切换预览;勾选框决定传输范围;点<b>行头</b>勾选该动作的全部朝向,点<b>列头</b>勾选该朝向的全部动作。<br>未变更的格子是示意数据。</div>
+    </div>
+    <div class="right">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
+        <b id="curTitle">SE · attack</b>
+        <div class="seg"><button class="on">差异叠加</button><button>并排</button><button>闪烁</button></div>
+      </div>
+      <div class="canvases">
+        <div class="cv"><div class="cvh"><span>来源(新导出)</span><span class="muted">875×875</span></div><div class="cvb">[ 动画帧 ]</div></div>
+        <div class="cv"><div class="cvh"><span>差异高亮</span><span class="muted" id="diffInfo">第 2 帧 · 有变化</span></div><div class="cvb"><div class="diffbox">变化区域</div></div></div>
+      </div>
+      <div>
+        <div class="muted" style="font-size:11px;margin-bottom:3px">帧时间轴(橙色 = 这一帧有变化,点击跳转)</div>
+        <div class="timeline" id="tl"></div>
+      </div>
+      <div class="ctrls"><button class="btn">▶</button><button class="btn">适应</button><button class="btn">1:1</button><span class="muted">缩放 100% · Y 位移 +50(收进 ⋯)</span></div>
+    </div>
+  </div>
+  <div class="foot">
+    <b id="sum">未选择</b>
+    <span class="muted" id="sumd"></span>
+    <span style="flex:1"></span>
+    <span class="ok">● 覆盖前自动备份:开</span>
+    <button class="btn">清空选择</button>
+    <button class="btn primary" id="go" disabled>预览并传输</button>
+  </div>
+</div>
+<div class="note">传输完成后,主按钮变为「在 TortoiseSVN 中提交这 N 个文件…」:只打开提交窗口,不会自动提交。</div>
+<script>
+const dirs=["E","N","NW","S","SE"];
+const acts=["attack","block","dead","hurt","idle","run","skill"];
+const kb={attack:413,block:43,dead:56,hurt:54,idle:428,run:428,skill:629};
+const st={};
+acts.forEach(a=>dirs.forEach(d=>st[a+"|"+d]={t:"same",lab:"="}));
+[["attack",8],["block",1],["dead",1],["hurt",1],["idle",8],["run",8],["skill",8]].forEach(([a,n])=>st[a+"|SE"]={t:"diff",lab:"~"+n,n});
+st["idle|S"]={t:"diff",lab:"~8",n:8};st["run|S"]={t:"diff",lab:"~4 -4",n:4};
+["block","dead","hurt"].forEach(a=>{st[a+"|E"]={t:"none",lab:""};st[a+"|N"]={t:"none",lab:""}});
+const sel=new Set();let cur="attack|SE";
+const mx=document.getElementById("mx");
+function render(){
+  let h="<tr><th></th>"+dirs.map(d=>`<th class="colh" data-d="${d}" title="勾选 ${d} 朝向全部有变更的动作">${d}</th>`).join("")+"</tr>";
+  acts.forEach(a=>{
+    h+=`<tr><th class="rowh" data-a="${a}" title="勾选 ${a} 全部朝向中有变更的">${a}</th>`;
+    dirs.forEach(d=>{const k=a+"|"+d,s=st[k];const can=s.t==="diff"||s.t==="new";
+      h+=`<td><div class="cell c-${s.t} ${k===cur?"cur":""}" data-k="${k}">${can?`<input type="checkbox" data-k="${k}" ${sel.has(k)?"checked":""}>`:"<span></span>"}<span>${s.lab}</span></div></td>`});
+    h+="</tr>"});
+  mx.innerHTML=h;
+  const [a,d]=cur.split("|");document.getElementById("curTitle").textContent=d+" · "+a;
+  const s=st[cur];const tl=document.getElementById("tl");let t="";
+  const n=s.n||0;for(let i=1;i<=8;i++){const ch=(n>=8)||(n===1&&i===3)||(n===4&&i%2===0);t+=`<div class="fr ${ch?"ch":""} ${i===2?"now":""}">${i}</div>`}
+  tl.innerHTML=t;
+  document.getElementById("diffInfo").textContent=s.t==="diff"?`有变化 ${s.lab}`:"无差异";
+  let files=0,size=0,actsSel=new Set();sel.forEach(k=>{files+=st[k].n||0;size+=kb[k.split("|")[0]];actsSel.add(k)});
+  document.getElementById("sum").textContent=sel.size?`已选 ${sel.size} 个动作`:"未选择";
+  document.getElementById("sumd").textContent=sel.size?`${files} 个文件 · 约 ${size} KB`:"";
+  document.getElementById("go").disabled=!sel.size;
+}
+mx.addEventListener("click",e=>{
+  const cb=e.target.closest("input[type=checkbox]");
+  if(cb){const k=cb.dataset.k;cb.checked?sel.add(k):sel.delete(k);render();return}
+  const c=e.target.closest(".cell");if(c){cur=c.dataset.k;render();return}
+  const r=e.target.closest(".rowh");const col=e.target.closest(".colh");
+  let keys=[];if(r)keys=dirs.map(d=>r.dataset.a+"|"+d);if(col)keys=acts.map(a=>a+"|"+col.dataset.d);
+  keys=keys.filter(k=>st[k].t==="diff"||st[k].t==="new");if(!keys.length)return;
+  const all=keys.every(k=>sel.has(k));keys.forEach(k=>all?sel.delete(k):sel.add(k));render();
+});
+render();
+</script>
+</body></html>
