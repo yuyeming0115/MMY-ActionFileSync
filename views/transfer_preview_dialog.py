@@ -23,6 +23,7 @@ from services.atlas_scan_service import ATLAS_PLIST, ATLAS_PNG
 from services.transfer_service import TransferService
 from utils.app_info import create_app_settings
 from utils.svn_status import normalize_key
+from views.column_tools import install_header_menu, widen_to_fit
 
 
 COLUMN_COUNT = 4
@@ -190,6 +191,41 @@ class TransferPreviewDialog(QDialog):
         self.name_mismatch_checkbox.toggled.connect(lambda _checked: self._sync_confirm_button())
         self.svn_confirm_checkbox.toggled.connect(lambda _checked: self._sync_confirm_button())
         self._update_summary()
+        # 「状态」「大小」两列：文字放不下时自动加宽（本来够宽就不动）
+        self._fit_text_columns()
+        # 表头右键菜单：不用拖分隔线也能调列宽
+        install_header_menu(
+            self.tree.header(),
+            [("自动调整列宽", self._auto_fit_all_columns), ("恢复默认列宽", self._reset_column_widths)],
+        )
+
+    def _iter_items(self):
+        """依次取出表格里的每一行：先是动作行，再是它下面的文件行。"""
+        for group_index in range(self.tree.topLevelItemCount()):
+            group = self.tree.topLevelItem(group_index)
+            yield group
+            for child_index in range(group.childCount()):
+                yield group.child(child_index)
+
+    def _fit_text_columns(self) -> None:
+        """「状态」（第 2 列）和「大小」（第 3 列）文字显示不全时，把列加宽到刚好放得下。"""
+        for column in (2, 3):
+            widen_to_fit(
+                self.tree,
+                column,
+                ((item.text(column), item.font(column).bold()) for item in self._iter_items()),
+            )
+
+    def _auto_fit_all_columns(self) -> None:
+        """右键菜单「自动调整列宽」：每一列都按内容重新算宽度。"""
+        for column in range(COLUMN_COUNT):
+            self.tree.resizeColumnToContents(column)
+
+    def _reset_column_widths(self) -> None:
+        """右键菜单「恢复默认列宽」：回到默认宽度，再保证状态文字放得下。"""
+        for column, width in enumerate(DEFAULT_COLUMN_WIDTHS):
+            self.tree.setColumnWidth(column, width)
+        self._fit_text_columns()
 
     def _pick_extra_foreground(self) -> QColor:
         """深色主题用亮珊瑚红 #ff6b5e，浅色原生窗口用深红 #d32f2f 以保证对比度。"""
@@ -367,7 +403,9 @@ class TransferPreviewDialog(QDialog):
                     # 要覆盖的文件在 SVN 里有未提交修改：状态后面加红字提示
                     svn_label = self._svn_changes.get(normalize_key(target), "") if will_overwrite else ""
                     if svn_label:
-                        child.setText(2, f"{child.text(2)} · ⚠SVN{svn_label}")
+                        # 文字尽量短，避免「状态」列放不下；完整说明在下面的悬停提示里
+                        short = "冲突" if svn_label == "有冲突" else "未提交"
+                        child.setText(2, f"{child.text(2)} · ⚠SVN{short}")
                         child.setForeground(2, self._extra_fg)
                         child.setFont(2, bold_font)
                         child.setToolTip(2, f"这个文件在 SVN 里{svn_label}，覆盖后这些修改会被替换")

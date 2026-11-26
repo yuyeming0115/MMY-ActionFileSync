@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from models.action_diff import ActionDiffItem, FileDiffItem
+from views.column_tools import install_header_menu, widen_to_fit
 from views.flow_layout import ButtonRowArea, FlowLayout
 
 
@@ -215,9 +216,13 @@ class ActionDiffPanel(QWidget):
         header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(2, QHeaderView.Interactive)
         header.setSectionResizeMode(3, QHeaderView.Stretch)
-        header.setSectionResizeMode(4, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(5, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(6, QHeaderView.ResizeToContents)
+        # 状态 / 变化 / 大小：以前是「按内容自动宽度」，用户拖不动。
+        # 现在改成可以拖（Interactive），扫描完后再按内容自动加宽一次（见 _fit_text_columns）
+        header.setSectionResizeMode(4, QHeaderView.Interactive)
+        header.setSectionResizeMode(5, QHeaderView.Interactive)
+        header.setSectionResizeMode(6, QHeaderView.Interactive)
+        # 表头右键菜单：一键按内容调整列宽
+        install_header_menu(header, [("自动调整列宽", self._fit_text_columns)])
         self.view.setColumnWidth(2, 80)
         # 按当前模式设置表头文字，并隐藏复制箭头列（见 _apply_headers）
         self._apply_headers()
@@ -302,6 +307,8 @@ class ActionDiffPanel(QWidget):
         self._update_filter_counts()
         # 清单换了内容，第二列该叫「朝向」还是「目录」可能也变了
         self._apply_headers()
+        # 文字放不下的列自动加宽（用户已经拖宽的列不会被缩回去）
+        self._fit_text_columns()
         self._update_visible_label()
         self._restore_current(previous_path)
         self._rebuild_direction_buttons()
@@ -1073,6 +1080,16 @@ class ActionDiffPanel(QWidget):
         if change_header is not None:
             change_header.setToolTip(CHANGE_LEGEND)
         self.view.setColumnHidden(1, True)
+
+    def _fit_text_columns(self) -> None:
+        """朝向/目录、状态、变化、大小这几列：文字显示不全时，加宽到刚好放得下。"""
+        for column in (2, 4, 5, 6):
+            texts = []
+            for row in range(self.model.rowCount()):
+                item = self.model.item(row, column)
+                if item is not None:
+                    texts.append((item.text(), item.font().bold()))
+            widen_to_fit(self.view, column, texts)
 
     def _group_header(self) -> str:
         """第二列的标题：UI 资源模式叫「目标位置」；动作都在朝向文件夹下叫「朝向」；否则叫「目录」。"""

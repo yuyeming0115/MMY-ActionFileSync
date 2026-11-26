@@ -655,6 +655,95 @@ class UiWorkflowTests(unittest.TestCase):
         self.assertGreater(blue.blue() - blue.red(), 80, f"可点时不是蓝色: {blue.name()}")
         self._dispose(window)
 
+    def _drag_header_edge(self, view, column: int, dx: int) -> int:
+        """用真实的鼠标事件（按下 → 移动 → 松开）拖动某一列的右边分隔线，返回拖完后的列宽。
+
+        以前的测试只用代码直接改列宽，测不出「鼠标拖不动」的问题，所以这里模拟真实的鼠标操作。
+        """
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtWidgets import QStyle
+
+        header = view.header()
+        viewport = header.viewport()
+        # 诊断信息：当前界面风格，以及分隔线左右多少像素内按下鼠标才算「按在分隔线上」
+        grip = header.style().pixelMetric(QStyle.PM_HeaderGripMargin, None, header)
+        print(f"[表头诊断] 界面风格={QApplication.style().name()} 分隔线可拖范围={grip}px")
+        # 按在这一列右边线往左 2 像素的位置
+        x = header.sectionViewportPosition(column) + header.sectionSize(column) - 2
+        y = header.height() // 2
+
+        def send(kind, px, button, buttons) -> None:
+            local = QPointF(px, y)
+            global_pos = QPointF(viewport.mapToGlobal(local.toPoint()))
+            QApplication.sendEvent(viewport, QMouseEvent(kind, local, global_pos, button, buttons, Qt.NoModifier))
+
+        send(QEvent.MouseButtonPress, x, Qt.LeftButton, Qt.LeftButton)
+        for step in range(1, 5):  # 分 4 小步往右移，更像真人拖动
+            send(QEvent.MouseMove, x + dx * step // 4, Qt.NoButton, Qt.LeftButton)
+        send(QEvent.MouseButtonRelease, x + dx, Qt.LeftButton, Qt.NoButton)
+        self.app.processEvents()
+        return view.columnWidth(column)
+
+    def test_transfer_preview_status_column_fits_text_and_drags_wider(self) -> None:
+        """确认窗口：「状态」列自动放得下 SVN 提示文字，而且能用鼠标拖宽。"""
+        from PySide6.QtGui import QFont, QFontMetrics
+
+        from utils.svn_status import normalize_key
+
+        settings = create_app_settings()
+        settings.remove("transferPreview/columnWidths")  # 从默认列宽开始测
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "src" / "503094"
+            target = root / "svn" / "503094"
+            relative = "SE/attack/0017.png"
+            for base, data in ((source, b"new"), (target, b"old")):
+                (base / relative).parent.mkdir(parents=True)
+                (base / relative).write_bytes(data)
+            dialog = TransferPreviewDialog(
+                str(source), str(target), [relative], {relative: "SE/attack"},
+                backup_enabled=True, backup_dir=str(root / "bk"),
+                svn_changes={normalize_key(target / relative): "已修改未提交"},
+            )
+            dialog.resize(1040, 620)
+            dialog.show()
+            self.app.processEvents()
+
+            status = dialog.tree.topLevelItem(0).child(0)
+            self.assertIn("⚠SVN未提交", status.text(2))
+            bold = QFont(dialog.tree.font())
+            bold.setBold(True)
+            # 列宽至少要放得下这段加粗的文字
+            self.assertGreaterEqual(dialog.tree.columnWidth(2), QFontMetrics(bold).horizontalAdvance(status.text(2)))
+
+            before = dialog.tree.columnWidth(2)
+            after = self._drag_header_edge(dialog.tree, 2, 80)
+            self.assertGreaterEqual(after, before + 60, f"鼠标拖不动「状态」列：拖前 {before}px，拖后 {after}px")
+            self._dispose(dialog)
+        settings.remove("transferPreview/columnWidths")
+
+    def test_action_list_status_column_can_be_dragged_wider(self) -> None:
+        """主界面动作清单：朝向、状态、变化、大小列都能用鼠标拖宽。"""
+        panel = ActionDiffPanel()
+        panel.populate(
+            [
+                self._make_direction_action("SE", "attack", "different"),
+                self._make_direction_action("NW", "idle", "only_right"),
+            ]
+        )
+        panel.filter_buttons["all"].click()
+        panel.resize(640, 420)
+        panel.show()
+        self.app.processEvents()
+        header = panel.view.header()
+        for column in (2, 4, 5, 6):
+            self.assertEqual(header.sectionResizeMode(column), QHeaderView.Interactive)
+        before = panel.view.columnWidth(4)
+        after = self._drag_header_edge(panel.view, 4, 60)
+        self.assertGreaterEqual(after, before + 40, f"鼠标拖不动清单「状态」列：拖前 {before}px，拖后 {after}px")
+        self._dispose(panel)
+
     def test_jump_to_action_relaxes_filter_and_selects_row(self) -> None:
         actions = [
             self._make_direction_action("NW", "idle", "different"),

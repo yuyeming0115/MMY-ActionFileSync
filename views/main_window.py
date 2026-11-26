@@ -378,10 +378,12 @@ class MainWindow(QMainWindow):
             QTreeView::indicator:checked, QTreeView::indicator:indeterminate {
                 background: #D4AF37; border: 1px solid #D4AF37; border-radius: 2px;
             }
+            /* 表头：列之间的分隔线用更亮的灰色，让人看得出「这里可以拖」 */
             QHeaderView::section {
-                background: #2A2E33; border: 0; border-right: 1px solid #3A3F46;
+                background: #2A2E33; border: 0; border-right: 1px solid #5A6068;
                 border-bottom: 1px solid #3A3F46; padding: 5px 7px; font-weight: 600; color: #E8E4D9;
             }
+            QHeaderView::section:hover { background: #33383E; }
             QPlainTextEdit { background: #23262a; border: 1px solid #3A3F46; color: #E8E4D9; }
             QProgressBar {
                 background: #2A2E33; border: 1px solid #3A3F46; border-radius: 4px;
