@@ -79,6 +79,16 @@ class TransferPanel(QWidget):
             )
         self.transfer_button.setEnabled(self._has_selection and not self._busy)
         self.clear_button.setEnabled(self._has_selection and not self._busy)
+        self._sync_transfer_tooltip()
+
+    def _sync_transfer_tooltip(self) -> None:
+        """按钮不可点时，鼠标停上去说明原因，而不是让人以为程序坏了。"""
+        if self.transfer_button.isEnabled():
+            self.transfer_button.setToolTip("先打开确认窗口，检查无误后再开始传输")
+        elif self._busy:
+            self.transfer_button.setToolTip("正在扫描或传输，请稍候")
+        else:
+            self.transfer_button.setToolTip("请先在左侧勾选要传输的动作或文件（「待更新」为 0 时没有可传输的文件）")
 
     def set_ui_mode(self, enabled: bool) -> None:
         """切换动作 / UI 资源模式：只影响选择摘要里的单位文字。"""
@@ -109,6 +119,7 @@ class TransferPanel(QWidget):
         self._busy = not enabled
         self.transfer_button.setEnabled(enabled and self._has_selection)
         self.clear_button.setEnabled(enabled and self._has_selection)
+        self._sync_transfer_tooltip()
 
     def set_busy(self, busy: bool) -> None:
         self._busy = busy
@@ -159,6 +170,7 @@ class TransferPanel(QWidget):
         self._current_percent = 0
         self.transfer_button.setEnabled(False)
         self.clear_button.setEnabled(False)
+        self._sync_transfer_tooltip()
 
     @staticmethod
     def _infer_log_level(message: str) -> str:

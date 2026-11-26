@@ -621,6 +621,40 @@ class UiWorkflowTests(unittest.TestCase):
             for dialog in (with_backup, no_backup, skipped):
                 self._dispose(dialog)
 
+    def test_disabled_transfer_button_looks_grey_and_explains_why(self) -> None:
+        """真实渲染测试：没选文件时「传输预览并开始」要显示成灰色，并在提示里说明原因。
+
+        以前禁用后仍是蓝色，看起来能点，点了却没反应。
+        """
+        window = MainWindow()
+        window.resize(1440, 900)
+        window.show()
+        self.app.processEvents()
+        panel = window.transfer_panel
+        button = panel.transfer_button
+
+        def edge_color():
+            """取按钮左侧内边距里的一个像素（避开中间的文字）。"""
+            image = button.grab().toImage()
+            ratio = image.devicePixelRatio() or 1.0
+            return image.pixelColor(int(4 * ratio), image.height() // 2)
+
+        # 没选任何文件：不可点，而且不是蓝色（蓝色 #1769aa 的蓝分量比红分量高很多）
+        panel.set_selection_summary(0, 0, 0)
+        self.app.processEvents()
+        self.assertFalse(button.isEnabled())
+        grey = edge_color()
+        self.assertLess(grey.blue() - grey.red(), 40, f"禁用时仍偏蓝: {grey.name()}")
+        self.assertIn("请先在左侧勾选", button.toolTip())
+
+        # 选了文件：可点，恢复蓝色
+        panel.set_selection_summary(1, 3, 1024)
+        self.app.processEvents()
+        self.assertTrue(button.isEnabled())
+        blue = edge_color()
+        self.assertGreater(blue.blue() - blue.red(), 80, f"可点时不是蓝色: {blue.name()}")
+        self._dispose(window)
+
     def test_jump_to_action_relaxes_filter_and_selects_row(self) -> None:
         actions = [
             self._make_direction_action("NW", "idle", "different"),

@@ -154,6 +154,13 @@ class MainWindow(QMainWindow):
                 background: #1769aa; color: #ffffff; border-color: #1769aa; font-weight: 600;
             }
             QPushButton[primaryAction="true"]:hover { background: #12578e; }
+            /* 主按钮（蓝色）不可点时也要变灰。
+               上面「主按钮是蓝色」这条规则和更前面「禁用时变灰」那条优先级一样，
+               Qt 遇到优先级一样的规则时，以写在后面的为准，于是禁用的主按钮还是蓝色，
+               看着能点、点了却没反应。这里在后面再写一条「主按钮 + 禁用」，让它变灰。 */
+            QPushButton[primaryAction="true"]:disabled {
+                background: #2A2E33; color: #5A6068; border-color: #3A3F46; font-weight: 600;
+            }
             QPushButton[segment="true"] { background: transparent; border-color: transparent; padding: 3px 8px; }
             QPushButton[segment="true"]:checked { background: rgba(212,175,55,0.15); color: #D4AF37; border-color: #D4AF37; }
             QPushButton[actionButton="true"] { background: #2A2E33; border: 1px solid #3A3F46; border-radius: 6px; padding: 4px 12px; }
