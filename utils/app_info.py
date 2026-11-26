@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from PySide6.QtCore import QSettings
 
-APP_VERSION = "0.2.5"
+APP_VERSION = "0.3.0"
 APP_ORG = "MMY-Tools"
 APP_NAME = "MMY-ActionFileSync"
 

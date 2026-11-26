@@ -88,7 +88,7 @@ releases/
 └─ ...
 ```
 
-- 版本号的单一来源是 `utils/app_info.py` 的 `APP_VERSION`（窗口标题同步显示）；发新版只需改这一处，目录名和界面版本号会一起更新。
+- 版本号的单一来源是 `utils/app_info.py` 的 `APP_VERSION`（窗口标题同步显示）；发新版只需改这一处，目录名和界面版本号会一起更新；同时在根目录 [CHANGELOG.md](CHANGELOG.md) 记录本次改动。
 - 构建时间戳精确到秒，同一版本重复打包也不会互相覆盖。
 - `build_info.txt` 记录该次构建对应的 git 提交，方便日后辨认旧版本。
 
@@ -132,6 +132,8 @@ MMY-ActionFileSync/
 - [UI 重构开发计划](开发文档/MMY-ActionFileSync_UI重构开发计划.md)
 - [UI 重构方案报告](开发文档/MMY-ActionFileSync_UI重构方案报告.html)
 - [预览算法说明](preview_algorithm.md)
+- [第一性原理分析与优化方案](开发文档/MMY-ActionFileSync_第一性原理分析与优化方案.md)（含 [新布局示意](开发文档/MMY-ActionFileSync_新布局示意.html)）
+- [更新日志](CHANGELOG.md)
 
 ## 安全边界
 

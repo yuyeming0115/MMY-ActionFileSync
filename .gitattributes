@@ -1,3 +1,15 @@
-*.sh text eol=lf
+# 换行符规则：告诉 git 每种文件该用哪种换行方式
+#
+# 默认规则：git 自动判断是不是文本文件；文本文件一律用 LF（Unix 换行）。
+# 以前项目里 LF 和 CRLF（Windows 换行）混用，提交时会出现
+# "LF will be replaced by CRLF" 之类的警告。统一成 LF 后警告就没有了，
+# Windows 和 Mac 上的 Python、Qt、编辑器都能正常读 LF。
+# 图片、zip 等二进制文件 git 会自动识别，不受这条规则影响。
+* text=auto eol=lf
+
+# 例外（写在后面的规则优先）：
+# Windows 批处理脚本必须用 CRLF，否则 cmd 可能执行出错
 *.bat text eol=crlf
+# Shell 脚本和 GitHub Actions 配置必须用 LF（原有规则，保留）
+*.sh text eol=lf
 *.yml text eol=lf
