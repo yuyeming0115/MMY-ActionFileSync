@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QSize, Qt, QUrl, Signal
@@ -104,6 +105,8 @@ class DropPathEdit(QLineEdit):
 class PathRoleField(QFrame):
     path_changed = Signal(str)
     pin_clicked = Signal()
+    # 点击右上角警告里的修正链接时发出（见 set_warning），具体做什么由控制器决定
+    warning_link_clicked = Signal()
 
     def __init__(self, title: str, role_text: str, role: str, *, enable_pin: bool = False) -> None:
         super().__init__()
@@ -117,6 +120,11 @@ class PathRoleField(QFrame):
         self.title_label.setProperty("pathTitle", True)
         self.role_label = QLabel(role_text)
         self.role_label.setProperty("pathHint", True)
+        # 右上角这行平时是灰色提示（如「将写入/覆盖」）；出问题时 set_warning 会把它换成红色警告
+        self._default_role_text = role_text
+        self._warning_message = ""
+        self.role_label.setTextInteractionFlags(Qt.LinksAccessibleByMouse)
+        self.role_label.linkActivated.connect(lambda _href: self.warning_link_clicked.emit())
         heading.addWidget(self.title_label)
         heading.addStretch(1)
         heading.addWidget(self.role_label)
@@ -192,6 +200,38 @@ class PathRoleField(QFrame):
 
     def set_title(self, title: str) -> None:
         self.title_label.setText(title)
+
+    def set_warning(self, message: str, link_text: str = "", tooltip: str = "") -> None:
+        """在路径框右上角显示红色警告；message 传空字符串表示清除警告、恢复普通提示。
+
+        Args:
+            message: 警告内容，例如「与来源「503094」不同名」。
+            link_text: 可点击的修正链接文字，例如「新建「503094」」；为空就不显示链接。
+                点击后发出 warning_link_clicked 信号。
+            tooltip: 鼠标悬停时显示的详细说明。
+        """
+        self._warning_message = message
+        if not message:
+            # 恢复成原来的灰色提示
+            self.role_label.setTextFormat(Qt.PlainText)
+            self.role_label.setText(self._default_role_text)
+            self.role_label.setStyleSheet("")
+            self.role_label.setToolTip("")
+            return
+        # 用富文本（HTML）才能在一行里放可点击的链接；
+        # escape 是为了防止文件夹名里的 < > & 等字符被当成 HTML 标签
+        html = f"⚠ {escape(message)}"
+        if link_text:
+            html += f' · <a href="fix"><span style="color:#82b8e8;">{escape(link_text)}</span></a>'
+        self.role_label.setTextFormat(Qt.RichText)
+        self.role_label.setText(html)
+        # 红字加粗，和传输确认窗口里的强提示用同一种红色
+        self.role_label.setStyleSheet("color: #ff6b5e; font-weight: 600;")
+        self.role_label.setToolTip(tooltip)
+
+    def warning_message(self) -> str:
+        """当前显示的警告内容；没有警告时返回空字符串（主要给测试用）。"""
+        return self._warning_message
 
     def _set_path(self, path: str) -> None:
         self.set_path(path)

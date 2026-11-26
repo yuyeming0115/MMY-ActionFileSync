@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QDialog,
     QHBoxLayout,
     QHeaderView,
@@ -48,7 +49,9 @@ class TransferPreviewDialog(QDialog):
         dimension_mismatches: dict[str, tuple[tuple[int, int], tuple[int, int]]] | None = None,
         expand_atlas: bool = True,
         ui_mode: bool = False,
+        name_mismatch: tuple[str, str] | None = None,
     ) -> None:
+        """name_mismatch: 来源和目标文件夹名不同时传入 (来源名, 目标名)，窗口会要求额外确认。"""
         super().__init__(parent)
         self.setWindowTitle("确认传输范围")
         self.resize(1040, 620)
@@ -74,6 +77,8 @@ class TransferPreviewDialog(QDialog):
         self._updating_checks = False
         self._atlas_companions: dict[QTreeWidgetItem, QTreeWidgetItem] = {}
         self._extra_fg = self._pick_extra_foreground()
+        # 当前勾选的文件数，由 _update_summary 更新，_sync_confirm_button 用它判断按钮能不能点
+        self._file_count = 0
 
         layout = QVBoxLayout(self)
         heading = QLabel("请确认将从来源复制到目标的文件。可以取消动作或单个文件。")
@@ -92,7 +97,29 @@ class TransferPreviewDialog(QDialog):
         self.dimension_warning_label.setStyleSheet(f"color: {DIM_MISMATCH_FG.name()}; font-weight: 600;")
         self.dimension_warning_label.setWordWrap(True)
         self.dimension_warning_label.setVisible(False)
+
+        # —— 目标目录与来源不同名时的强提示 ——
+        # 名字不一样，多半是目标选错了（选成了总目录，或者另一个角色的文件夹）。
+        # 这时窗口顶部显示红字说明，并且必须先勾选确认框，「开始传输」按钮才能点。
+        self._name_mismatch = name_mismatch
+        self.name_mismatch_label = QLabel()
+        self.name_mismatch_label.setStyleSheet(f"color: {self._extra_fg.name()}; font-weight: 600;")
+        self.name_mismatch_label.setWordWrap(True)
+        self.name_mismatch_checkbox = QCheckBox("我已确认目标目录无误，要写入这个与来源不同名的目录")
+        if name_mismatch:
+            source_name, target_name = name_mismatch
+            self.name_mismatch_label.setText(
+                f"⚠ 来源文件夹是「{source_name}」，目标文件夹却是「{target_name}」，名字不一样。\n"
+                f"文件将写入：{self.right_root.as_posix()}\n"
+                "如果目标选错了，请点「取消」，回到主界面重新选择目标目录。"
+            )
+        else:
+            self.name_mismatch_label.setVisible(False)
+            self.name_mismatch_checkbox.setVisible(False)
+
         layout.addWidget(heading)
+        layout.addWidget(self.name_mismatch_label)
+        layout.addWidget(self.name_mismatch_checkbox)
         layout.addWidget(self.info_label)
         layout.addWidget(self.backup_hint_label)
         layout.addWidget(self.extra_warning_label)
@@ -129,6 +156,8 @@ class TransferPreviewDialog(QDialog):
         self.clear_button.clicked.connect(lambda: self._set_all_checks(Qt.Unchecked))
         self.confirm_button.clicked.connect(self.accept)
         self.cancel_button.clicked.connect(self.reject)
+        # 勾选或取消确认框时，重新判断「开始传输」能不能点
+        self.name_mismatch_checkbox.toggled.connect(lambda _checked: self._sync_confirm_button())
         self._update_summary()
 
     def _pick_extra_foreground(self) -> QColor:
@@ -445,7 +474,14 @@ class TransferPreviewDialog(QDialog):
         else:
             self.dimension_warning_label.clear()
             self.dimension_warning_label.setVisible(False)
-        self.confirm_button.setEnabled(file_count > 0)
+        self._file_count = file_count
+        self._sync_confirm_button()
+
+    def _sync_confirm_button(self) -> None:
+        """「开始传输」能不能点：至少勾了 1 个文件；目标不同名时还必须先勾选确认框。"""
+        needs_confirm = bool(self._name_mismatch)
+        confirmed = self.name_mismatch_checkbox.isChecked()
+        self.confirm_button.setEnabled(self._file_count > 0 and (not needs_confirm or confirmed))
 
     @staticmethod
     def _format_size(size: int) -> str:

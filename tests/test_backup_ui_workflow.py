@@ -380,6 +380,8 @@ class BackupUiWorkflowTests(unittest.TestCase):
                 modal = QApplication.activeModalWidget()
                 self.assertIsInstance(modal, TransferPreviewDialog)
                 self.assertEqual(modal.selected_paths(), [rel_plist, rel_png])
+                # 测试目录的来源和目标名字不同，确认窗口会要求先勾选「我已确认」
+                modal.name_mismatch_checkbox.setChecked(True)
                 modal.confirm_button.click()
 
             QTimer.singleShot(0, confirm_modal)
@@ -436,6 +438,8 @@ class BackupUiWorkflowTests(unittest.TestCase):
             def confirm_dialog() -> None:
                 dialog = QApplication.activeModalWidget()
                 self.assertIsInstance(dialog, TransferPreviewDialog)
+                # 测试目录的来源和目标名字不同，确认窗口会要求先勾选「我已确认」
+                dialog.name_mismatch_checkbox.setChecked(True)
                 dialog.confirm_button.click()
 
             QTimer.singleShot(0, confirm_dialog)

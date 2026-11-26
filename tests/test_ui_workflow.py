@@ -408,6 +408,72 @@ class UiWorkflowTests(unittest.TestCase):
         self.assertEqual(count("unknown"), 1)
         self._dispose(panel)
 
+    def test_target_name_mismatch_warns_and_link_creates_same_name_folder(self) -> None:
+        """来源和目标文件夹名不同时：目标框显示红色警告；点链接会新建同名文件夹并切换过去。
+
+        对应真实问题：来源是角色 503094，目标却选成了装着所有角色的总目录，
+        直接传输会把文件写到总目录下面。
+        """
+        settings = create_app_settings()
+        settings.clear()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            base = Path(temp_dir)
+            source = base / "Render_Output" / "503094"
+            (source / "NW" / "attack").mkdir(parents=True)
+            Image.new("RGB", (8, 8), "red").save(source / "NW" / "attack" / "attack_001.png")
+            container = base / "角色输出图_版署"
+            (container / "503122" / "NW" / "attack").mkdir(parents=True)
+
+            controller = MainController()
+            controller.on_paths_changed(str(source), str(container))
+            self._wait_until(lambda: not controller._scan_in_progress, timeout=10.0)
+            field = controller.source_target_bar.target_field
+            # 目标是总目录：应提示不同名，并给出「新建」链接
+            self.assertIn("503094", field.warning_message())
+            self.assertIn("新建", field.role_label.text())
+
+            # 模拟点击链接：新建 角色输出图_版署/503094 并切换目标，警告随之消失
+            field.role_label.linkActivated.emit("fix")
+            self._wait_until(lambda: not controller._scan_in_progress, timeout=10.0)
+            self.assertTrue((container / "503094").is_dir())
+            self.assertEqual(controller.state.right_root_path, normalize_path(str(container / "503094")))
+            self.assertEqual(field.warning_message(), "")
+            self._wait_threads_released(controller)
+            self._dispose(controller)
+        settings.clear()
+        settings.sync()
+
+    def test_transfer_preview_requires_confirm_when_target_name_differs(self) -> None:
+        """目标与来源不同名时，确认窗口必须先勾选「我已确认」才能开始传输。"""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "503094"
+            target = root / "角色输出图_版署"
+            relative = "NW/attack/attack_001.png"
+            (source / relative).parent.mkdir(parents=True)
+            (source / relative).write_bytes(b"new-frame")
+            action_map = {relative: "NW/attack"}
+
+            dialog = TransferPreviewDialog(
+                str(source), str(target), [relative], action_map, name_mismatch=("503094", "角色输出图_版署")
+            )
+            self.assertFalse(dialog.name_mismatch_label.isHidden())
+            self.assertIn("角色输出图_版署", dialog.name_mismatch_label.text())
+            # 没勾确认框：不能开始
+            self.assertFalse(dialog.confirm_button.isEnabled())
+            dialog.name_mismatch_checkbox.setChecked(True)
+            self.assertTrue(dialog.confirm_button.isEnabled())
+            dialog.name_mismatch_checkbox.setChecked(False)
+            self.assertFalse(dialog.confirm_button.isEnabled())
+
+            # 同名（不传 name_mismatch）时：没有红字和确认框，按钮直接可点
+            normal = TransferPreviewDialog(str(source), str(target), [relative], action_map)
+            self.assertTrue(normal.name_mismatch_label.isHidden())
+            self.assertTrue(normal.name_mismatch_checkbox.isHidden())
+            self.assertTrue(normal.confirm_button.isEnabled())
+            self._dispose(dialog)
+            self._dispose(normal)
+
     def test_jump_to_action_relaxes_filter_and_selects_row(self) -> None:
         actions = [
             self._make_direction_action("NW", "idle", "different"),
@@ -638,6 +704,8 @@ class UiWorkflowTests(unittest.TestCase):
             def confirm_dialog() -> None:
                 dialog = QApplication.activeModalWidget()
                 self.assertIsInstance(dialog, TransferPreviewDialog)
+                # 测试目录的来源和目标名字不同，确认窗口会要求先勾选「我已确认」
+                dialog.name_mismatch_checkbox.setChecked(True)
                 dialog.confirm_button.click()
 
             QTimer.singleShot(0, confirm_dialog)

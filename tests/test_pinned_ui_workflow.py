@@ -538,6 +538,31 @@ class PinnedTargetUiTests(unittest.TestCase):
             self._wait_threads_released(restarted)
             self._dispose(restarted)
 
+    def test_click_pinned_root_enters_same_name_character_folder(self) -> None:
+        """常用目录是「总目录」时，点击后应自动进入与来源同名的角色文件夹，而不是停在总目录。"""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            base = Path(temp_dir)
+            source = base / "Render_Output" / "503094"
+            (source / "NW" / "attack").mkdir(parents=True)
+            container = base / "角色输出图_版署"
+            (container / "503094" / "NW" / "attack").mkdir(parents=True)
+            (container / "503122" / "NW" / "attack").mkdir(parents=True)
+
+            controller = MainController()
+            controller.pin_target_path(str(container))
+            # 先故意把目标设成另一个角色 503122：此时应提示不同名
+            controller.on_paths_changed(str(source), str(container / "503122"))
+            self._wait_until(lambda: not controller._scan_in_progress, timeout=10.0)
+            self.assertIn("503094", controller.source_target_bar.target_field.warning_message())
+
+            # 点击刚固定的总目录（排在常用栏最后）：应直接进入 角色输出图_版署/503094
+            controller.source_target_bar.pinned_target_bar.buttons()[-1].click()
+            self._wait_until(lambda: not controller._scan_in_progress, timeout=10.0)
+            self.assertEqual(controller.state.right_root_path, normalize_path(str(container / "503094")))
+            self.assertEqual(controller.source_target_bar.target_field.warning_message(), "")
+            self._wait_threads_released(controller)
+            self._dispose(controller)
+
     def test_click_missing_pinned_target_prompts_to_unpin(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             gone = Path(temp_dir) / "removed_dir"

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from utils.path_matcher import find_same_name_folder, normalize_path
+from utils.path_matcher import find_same_name_folder, folder_names_match, normalize_path, suggest_target_folder
 
 
 class FindSameNameFolderTests(unittest.TestCase):
@@ -83,6 +83,46 @@ class NormalizePathTests(unittest.TestCase):
 
     def test_empty_path_stays_empty(self) -> None:
         self.assertEqual(normalize_path(""), "")
+
+
+class TargetFolderCheckTests(unittest.TestCase):
+    """来源/目标文件夹名检查与「正确目标位置」推测（纯函数，不需要界面）。"""
+
+    def test_folder_names_match_ignores_case_and_empty(self) -> None:
+        self.assertTrue(folder_names_match("D:/src/503094", "E:/svn/503094"))
+        self.assertTrue(folder_names_match("D:/src/Hero_A", "E:/svn/hero_a"))
+        self.assertFalse(folder_names_match("D:/src/503094", "E:/svn/角色输出图_版署"))
+        # 任意一边为空：无法比较，不报警
+        self.assertTrue(folder_names_match("", "E:/svn/503094"))
+        self.assertTrue(folder_names_match("D:/src/503094", ""))
+
+    def test_suggest_inside_container_when_target_is_root(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            base = Path(temp_dir)
+            source = base / "Render_Output" / "503094"
+            (source / "NW" / "attack").mkdir(parents=True)
+            container = base / "角色输出图_版署"
+            (container / "503122" / "NW").mkdir(parents=True)
+            # 总目录下一级是角色编号，和来源的朝向文件夹没有重名：新文件夹放在总目录里面
+            self.assertEqual(
+                suggest_target_folder(str(source), str(container)),
+                normalize_path(str(container / "503094")),
+            )
+
+    def test_suggest_sibling_when_target_is_other_character(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            base = Path(temp_dir)
+            source = base / "Render_Output" / "503094"
+            (source / "NW" / "attack").mkdir(parents=True)
+            container = base / "角色输出图_版署"
+            other = container / "503122"
+            (other / "NW" / "attack").mkdir(parents=True)
+            # 目标是另一个角色（同样有 NW 文件夹）：新文件夹和它并列
+            self.assertEqual(
+                suggest_target_folder(str(source), str(other)),
+                normalize_path(str(container / "503094")),
+            )
+            self.assertEqual(suggest_target_folder("", str(other)), "")
 
 
 if __name__ == "__main__":
