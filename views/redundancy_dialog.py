@@ -68,14 +68,14 @@ class RedundancyDialog(QDialog):
         scan_row.addWidget(self.root_button)
 
         rule_row = QHBoxLayout()
-        rule_row.addWidget(QLabel("冗余方向"))
+        rule_row.addWidget(QLabel("冗余朝向"))
         self.directions_edit = QLineEdit(self._load_setting("redundancy/directions", DEFAULT_DIRECTIONS))
-        self.directions_edit.setToolTip("这些方向下、保留动作以外的动作目录会被判为冗余，逗号分隔")
+        self.directions_edit.setToolTip("这些朝向下、保留动作以外的动作目录会被判为冗余，逗号分隔")
         rule_row.addWidget(self.directions_edit, 1)
         rule_row.addSpacing(12)
         rule_row.addWidget(QLabel("保留动作"))
         self.keep_edit = QLineEdit(self._load_setting("redundancy/keepActions", DEFAULT_KEEP_ACTIONS))
-        self.keep_edit.setToolTip("冗余方向里需要保留的动作目录，逗号分隔")
+        self.keep_edit.setToolTip("冗余朝向里需要保留的动作目录，逗号分隔")
         rule_row.addWidget(self.keep_edit, 1)
 
         scan_action_row = QHBoxLayout()
@@ -94,7 +94,7 @@ class RedundancyDialog(QDialog):
         self.info_label.setProperty("selectionSummary", True)
 
         self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["勾选", "方向", "动作", "帧数", "大小", "相对路径"])
+        self.tree.setHeaderLabels(["勾选", "朝向", "动作", "帧数", "大小", "相对路径"])
         self.tree.setAlternatingRowColors(True)
         self.tree.setRootIsDecorated(False)
         header = self.tree.header()
@@ -202,7 +202,7 @@ class RedundancyDialog(QDialog):
         directions = self._parse_list(self.directions_edit.text())
         keeps = self._parse_list(self.keep_edit.text())
         if not directions:
-            QMessageBox.warning(self, "冗余帧扫描", "冗余方向不能为空。")
+            QMessageBox.warning(self, "冗余帧扫描", "冗余朝向不能为空。")
             return
         self._scanned_root = root
         self._scanning = True

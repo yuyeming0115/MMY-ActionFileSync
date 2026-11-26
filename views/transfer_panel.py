@@ -24,6 +24,8 @@ class TransferPanel(QWidget):
         self._has_selection = False
         self._current_file = ""
         self._current_percent = 0
+        # 选择摘要里的单位：动作模式说「动作」，UI 资源模式说「资源」（见 set_ui_mode）
+        self._group_unit = "动作"
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(5)
@@ -73,10 +75,14 @@ class TransferPanel(QWidget):
             self.selection_label.setText("未选择任何文件")
         else:
             self.selection_label.setText(
-                f"已选 {action_count} 个动作 · {file_count} 个文件 · {self._format_size(size_bytes)}"
+                f"已选 {action_count} 个{self._group_unit} · {file_count} 个文件 · {self._format_size(size_bytes)}"
             )
         self.transfer_button.setEnabled(self._has_selection and not self._busy)
         self.clear_button.setEnabled(self._has_selection and not self._busy)
+
+    def set_ui_mode(self, enabled: bool) -> None:
+        """切换动作 / UI 资源模式：只影响选择摘要里的单位文字。"""
+        self._group_unit = "资源" if enabled else "动作"
 
     def append_log(self, message: str, level: str | None = None) -> None:
         timestamp = QTime.currentTime().toString("HH:mm:ss")

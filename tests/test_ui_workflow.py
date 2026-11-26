@@ -375,7 +375,7 @@ class UiWorkflowTests(unittest.TestCase):
     def test_filter_counts_add_up_to_all_including_target_only(self) -> None:
         """各状态筛选的数字加起来应等于「全部」（「待更新」与其他项重叠，不参与相加）。
 
-        以前缺少「目标独有」按钮，SVN 里独有的动作没有入口，数字对不上。
+        以前缺少「仅 SVN 有」按钮，SVN 里独有的动作没有入口，数字对不上。
         """
         actions = [
             self._make_direction_action("SE", "attack", "different"),
@@ -388,7 +388,7 @@ class UiWorkflowTests(unittest.TestCase):
         panel.populate(actions)
 
         def count(value: str) -> int:
-            """按钮文字形如「目标独有 2」，取最后的数字。"""
+            """按钮文字形如「仅 SVN 有 2」，取最后的数字。"""
             return int(panel.filter_buttons[value].text().split()[-1])
 
         self.assertEqual(count("only_right"), 2)
@@ -398,7 +398,7 @@ class UiWorkflowTests(unittest.TestCase):
         # 没有「无法判断」的动作时，这个按钮不显示
         self.assertTrue(panel.filter_buttons["unknown"].isHidden())
 
-        # 点「目标独有」：只显示 SVN 里独有的那 2 个动作
+        # 点「仅 SVN 有」：只显示 SVN 里独有的那 2 个动作
         panel.filter_buttons["only_right"].click()
         self.assertEqual(panel.proxy.rowCount(), 2)
 
@@ -473,6 +473,49 @@ class UiWorkflowTests(unittest.TestCase):
             self.assertTrue(normal.confirm_button.isEnabled())
             self._dispose(dialog)
             self._dispose(normal)
+
+    def test_list_headers_hide_copy_arrow_and_explain_change_symbols(self) -> None:
+        """清单表头：隐藏每行都一样的复制箭头列；角色朝向结构时第二列叫「朝向」；「变化」列有说明。"""
+        panel = ActionDiffPanel()
+        panel.populate(
+            [
+                self._make_direction_action("SE", "attack", "different"),
+                self._make_direction_action("NW", "idle", "only_left"),
+            ]
+        )
+
+        def header_text(column: int) -> str:
+            return panel.model.horizontalHeaderItem(column).text()
+
+        # 第 1 列（复制箭头 →）隐藏：传输方向固定是来源 → 目标，每行都一样
+        self.assertTrue(panel.view.isColumnHidden(1))
+        # 动作都在 SE / NW 这类朝向文件夹下：第二列叫「朝向」
+        self.assertEqual(header_text(2), "朝向")
+        # 「变化」列：表头有符号说明，单元格有大白话说明（第 0 行是 SE/attack，1 个文件内容变化）
+        self.assertIn("~N", panel.model.horizontalHeaderItem(5).toolTip())
+        self.assertIn("内容有变化", panel.model.item(0, 5).toolTip())
+        self.assertEqual(panel.filter_buttons["only_right"].property("baseLabel"), "仅 SVN 有")
+
+        # 普通多层目录（player 不是朝向名）：第二列仍叫「目录」，箭头列依然隐藏
+        panel.populate([self._make_direction_action("player", "idle", "different")])
+        self.assertEqual(header_text(2), "目录")
+        self.assertTrue(panel.view.isColumnHidden(1))
+
+        # UI 资源模式：第二列叫「目标位置」，第四列叫「文件」
+        panel.set_ui_mode(True)
+        self.assertEqual(header_text(2), "目标位置")
+        self.assertEqual(header_text(3), "文件")
+        self._dispose(panel)
+
+    def test_selection_summary_uses_resource_unit_in_ui_mode(self) -> None:
+        """底部选择摘要：动作模式说「个动作」，UI 资源模式说「个资源」。"""
+        panel = TransferPanel()
+        panel.set_selection_summary(2, 5, 2048)
+        self.assertIn("2 个动作", panel.selection_label.text())
+        panel.set_ui_mode(True)
+        panel.set_selection_summary(2, 5, 2048)
+        self.assertIn("2 个资源", panel.selection_label.text())
+        self._dispose(panel)
 
     def test_jump_to_action_relaxes_filter_and_selects_row(self) -> None:
         actions = [
@@ -1389,7 +1432,8 @@ class ExtraFilesAlertUiTests(unittest.TestCase):
             change_item = panel.model.item(row, 5)
             self.assertIsNone(change_item.data(Qt.ForegroundRole))
             self.assertFalse(change_item.font().bold())
-            self.assertEqual(change_item.toolTip(), "")
+            # 普通行没有红色强提示（现在会有 +N/~N 的大白话说明，但不能出现「多出」警告）
+            self.assertNotIn("多出", change_item.toolTip())
 
         # 新增待传仍保持绿色，不变红
         skill_row = by_path["NE/skill"]

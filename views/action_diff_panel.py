@@ -33,7 +33,7 @@ STATUS_LABELS = {
     "only_left": "新增待传",
     "different": "内容变更",
     "same": "已一致",
-    "only_right": "目标独有",
+    "only_right": "仅 SVN 有",
     "conflict": "重名冲突",
     "unknown": "无法判断",
 }
@@ -49,6 +49,18 @@ STATUS_FOREGROUND = {
 
 EXTRA_TO_TARGET_FOREGROUND = QColor("#ff6b5e")
 DIMENSION_MISMATCH_FOREGROUND = QColor("#ff9800")
+
+# 常见的角色朝向文件夹名（统一小写比较）。清单里所有动作都在这些文件夹下时，
+# 第二列标题显示「朝向」；否则（多层目录、图集等）显示「目录」。
+_DIRECTION_NAMES = {"e", "n", "ne", "nw", "s", "se", "sw", "w"}
+
+# 「变化」列表头的悬停说明：用大白话解释 +N / ~N / -N
+CHANGE_LEGEND = (
+    "变化列符号说明：\n"
+    "+N　来源新增 N 个文件，SVN 里还没有\n"
+    "~N　N 个文件内容有变化，传输会覆盖 SVN 里的旧文件\n"
+    "-N　N 个文件只在 SVN 里有，不会被删除"
+)
 
 ACTION_HIGHLIGHT_STATUSES = ("only_left", "different")
 
@@ -143,9 +155,9 @@ class ActionDiffPanel(QWidget):
             ("内容变更", "different"),
             ("冲突", "conflict"),
             ("已一致", "same"),
-            # 目标独有：只在 SVN（目标）里有、来源里没有的动作。
+            # 仅 SVN 有：只在 SVN（目标）里有、来源里没有的动作。
             # 以前缺这个按钮，各项数字加起来对不上「全部」。这类动作不会被传输，只是能看到。
-            ("目标独有", "only_right"),
+            ("仅 SVN 有", "only_right"),
             # 无法判断：缺少足够信息的动作。平时为 0，出现时才显示按钮。
             ("无法判断", "unknown"),
             ("全部", "all"),
@@ -177,11 +189,13 @@ class ActionDiffPanel(QWidget):
         search_row.addWidget(self.select_changed_button)
         search_row.addWidget(self.clear_selection_button)
 
-        self.direction_buttons_row, self.direction_buttons_layout = self._make_button_row("方向快捷选择")
+        self.direction_buttons_row, self.direction_buttons_layout = self._make_button_row("朝向快捷选择")
         self.direction_buttons_row.hide()
         self.action_buttons_row, self.action_buttons_layout = self._make_button_row("动作快捷选择")
 
         self.model = QStandardItemModel(self)
+        # 先建好 7 列（表头文字只是占位），下面创建完视图后会由 _apply_headers 改成正式文字，
+        # 并隐藏第 1 列复制箭头列
         self.model.setHorizontalHeaderLabels(["选择", "方向", "目录", "动作", "状态", "变化", "大小"])
         self.proxy = ActionFilterProxyModel()
         self.proxy.setSourceModel(self.model)
@@ -206,6 +220,8 @@ class ActionDiffPanel(QWidget):
         header.setSectionResizeMode(5, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(6, QHeaderView.ResizeToContents)
         self.view.setColumnWidth(2, 80)
+        # 按当前模式设置表头文字，并隐藏复制箭头列（见 _apply_headers）
+        self._apply_headers()
 
         layout.addLayout(title_row)
         layout.addLayout(filter_row)
@@ -235,12 +251,7 @@ class ActionDiffPanel(QWidget):
         self.search_edit.setPlaceholderText(
             "搜索文件名、来源路径或目标路径" if enabled else "搜索动作或相对路径"
         )
-        headers = (
-            ["选择", "方向", "目标位置", "文件", "状态", "变化", "大小"]
-            if enabled
-            else ["选择", "方向", "目录", "动作", "状态", "变化", "大小"]
-        )
-        self.model.setHorizontalHeaderLabels(headers)
+        self._apply_headers()
         if enabled:
             self._rebuild_direction_buttons()
             self._rebuild_action_buttons()
@@ -291,6 +302,8 @@ class ActionDiffPanel(QWidget):
         self.proxy.refresh_filter()
         self._relax_filter_when_empty()
         self._update_filter_counts()
+        # 清单换了内容，第二列该叫「朝向」还是「目录」可能也变了
+        self._apply_headers()
         self._update_visible_label()
         self._restore_current(previous_path)
         self._rebuild_direction_buttons()
@@ -305,6 +318,7 @@ class ActionDiffPanel(QWidget):
         self.model.removeRows(0, self.model.rowCount())
         self.search_edit.clear()
         self.visible_label.setText("尚未扫描")
+        self._apply_headers()
         self._rebuild_direction_buttons()
         self._rebuild_action_buttons()
         self._emit_selection()
@@ -564,7 +578,7 @@ class ActionDiffPanel(QWidget):
             button = QPushButton(name)
             button.setCheckable(True)
             button.setProperty("actionButton", True)
-            button.setToolTip(f"勾选所有方向下的 {name} 动作")
+            button.setToolTip(f"勾选所有朝向下的 {name} 动作")
             button.clicked.connect(
                 lambda checked=False, n=name: self._on_action_button_toggled(n, checked)
             )
@@ -794,6 +808,9 @@ class ActionDiffPanel(QWidget):
                 change_item.setToolTip(
                     f"强提示：SVN 目标已有该动作，来源多出 {extra_count} 个文件，传输后会比 SVN 多出 {extra_count} 个文件。"
                 )
+        # 没有特别提示（如红色强提示、尺寸预警）时，用大白话解释 +N / ~N / -N 的意思
+        if not change_item.toolTip():
+            change_item.setToolTip(self._change_tooltip(action.change_counts))
         display_bytes = action.transfer_size_bytes
         if display_bytes == 0 and is_ui and action.file_diffs:
             display_bytes = action.file_diffs[0].size_bytes
@@ -1043,6 +1060,48 @@ class ActionDiffPanel(QWidget):
         if size >= 1024:
             return f"{size / 1024:.1f} KB"
         return f"{size} B" if size else "—"
+
+    def _apply_headers(self) -> None:
+        """设置清单表头文字，并隐藏第 1 列（复制箭头列）。
+
+        第 1 列原来叫「方向」，显示的是复制箭头 →、= 或 SVN。传输方向固定是来源 → 目标，
+        这一列和「状态」列说的是同一件事，还和角色朝向（E/N/NW…）撞名，所以隐藏。
+        这里只是不显示，列本身和数据都还在，其他代码按列号取数据不受影响。
+        """
+        item_header = "文件" if self._ui_mode else "动作"
+        self.model.setHorizontalHeaderLabels(
+            ["选择", "传输", self._group_header(), item_header, "状态", "变化", "大小"]
+        )
+        change_header = self.model.horizontalHeaderItem(5)
+        if change_header is not None:
+            change_header.setToolTip(CHANGE_LEGEND)
+        self.view.setColumnHidden(1, True)
+
+    def _group_header(self) -> str:
+        """第二列的标题：UI 资源模式叫「目标位置」；动作都在朝向文件夹下叫「朝向」；否则叫「目录」。"""
+        if self._ui_mode:
+            return "目标位置"
+        for action in self.actions:
+            if self._atlas_columns(action) is not None:
+                # 图集条目这一列显示的是「角色ID/部件」，不是朝向
+                return "目录"
+            group, _name = self._split_action_path(action.relative_path)
+            if group.casefold() not in _DIRECTION_NAMES:
+                return "目录"
+        # 清单为空，或者所有动作都在 E/N/NW… 这类朝向文件夹下
+        return "朝向"
+
+    @staticmethod
+    def _change_tooltip(counts: dict[str, int]) -> str:
+        """把「变化」列的 +8 ~1 -4 翻译成一句句大白话。"""
+        lines: list[str] = []
+        if counts.get("only_left"):
+            lines.append(f"+{counts['only_left']}：{counts['only_left']} 个新文件，SVN 里还没有")
+        if counts.get("different"):
+            lines.append(f"~{counts['different']}：{counts['different']} 个文件内容有变化，传输会覆盖 SVN 旧文件")
+        if counts.get("only_right"):
+            lines.append(f"-{counts['only_right']}：{counts['only_right']} 个文件只在 SVN 里有，不会被删除")
+        return "\n".join(lines) if lines else "来源和 SVN 完全一致"
 
     @staticmethod
     def _direction_prefix(action: ActionDiffItem) -> str:

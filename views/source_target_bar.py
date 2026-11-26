@@ -639,7 +639,7 @@ class SourceTargetBar(QWidget):
         self.cancel_button = QPushButton("取消")
         self.cancel_button.setVisible(False)
         self.redundancy_button = QPushButton("冗余帧扫描")
-        self.redundancy_button.setToolTip("扫描目录里多余方向的冗余动作帧，确认后整体移动到备份目录")
+        self.redundancy_button.setToolTip("扫描目录里多余朝向的冗余动作帧，确认后整体移动到备份目录")
         self.redundancy_button.setAccessibleName("冗余帧扫描")
         self.clear_button = QPushButton("清空")
         toolbar.addWidget(title)

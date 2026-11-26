@@ -142,7 +142,7 @@ class DirectionCompass(QWidget):
             if available:
                 button.setToolTip(f"预览 {name_by_fold[fold]}/{action_name}")
             else:
-                button.setToolTip(f"{slot} 方向下没有同名动作「{action_name}」")
+                button.setToolTip(f"{slot} 朝向下没有同名动作「{action_name}」")
         self._context_valid = bool(current_direction and action_name and direction_status)
         self._update_visibility()
 

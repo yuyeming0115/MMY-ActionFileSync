@@ -461,6 +461,7 @@ class MainController(MainWindow):
         is_ui = options.mode == SYNC_MODE_UI
         self.action_diff_panel.set_ui_mode(is_ui)
         self.preview_panel.set_ui_mode(is_ui)
+        self.transfer_panel.set_ui_mode(is_ui)
         # 切换模式后重新检查：UI 资源模式不检查文件夹名
         self._update_target_name_check()
         if previous.mode != options.mode or previous.ui_match_strategy != options.ui_match_strategy:
@@ -965,6 +966,7 @@ class MainController(MainWindow):
         is_ui = mode == SYNC_MODE_UI
         self.action_diff_panel.set_ui_mode(is_ui)
         self.preview_panel.set_ui_mode(is_ui)
+        self.transfer_panel.set_ui_mode(is_ui)
 
     def _save_sync_options(self, options: SyncOptions) -> None:
         self.settings.setValue("sync/mode", options.mode)
