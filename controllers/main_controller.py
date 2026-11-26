@@ -23,12 +23,8 @@ from utils.cancel_token import CancellationToken
 from utils.hash_utils import HashCache
 from utils.svn_status import SvnCheckResult, check_local_changes
 from utils.app_settings import parse_bool
-from utils.path_matcher import (
-    find_same_name_folder,
-    folder_names_match,
-    normalize_path,
-    suggest_target_folder,
-)
+from controllers.target_guard import TargetGuard
+from utils.path_matcher import normalize_path
 from utils.pinned_paths import (
     add_pinned_path,
     contains_pinned_path,
@@ -68,8 +64,8 @@ class MainController(MainWindow):
         self._backup_aborted = False
         self._backup_aborted_reason = ""
         self._closing = False
-        # 来源和目标不同名时，推测出的「正确目标文件夹」路径；点目标框里的修正链接就用它
-        self._target_suggestion = ""
+        # 目标目录防错（自动匹配同名文件夹、不同名报警、一键修正），代码在 controllers/target_guard.py
+        self.target_guard = TargetGuard(self)
 
         self.source_target_bar.path_changed.connect(self.on_paths_changed)
         self.source_target_bar.refresh_requested.connect(self.refresh_compare)
@@ -99,7 +95,7 @@ class MainController(MainWindow):
         self.transfer_panel.clear_selection_requested.connect(self.action_diff_panel.clear_selection)
         self.preview_panel.path_dropped.connect(self._on_preview_path_dropped)
         self.preview_panel.direction_clicked.connect(self._on_compass_direction_clicked)
-        self.source_target_bar.target_field.warning_link_clicked.connect(self._apply_target_suggestion)
+        self.source_target_bar.target_field.warning_link_clicked.connect(self.target_guard.apply_suggestion)
 
         self._restore_recent_paths()
 
@@ -164,11 +160,11 @@ class MainController(MainWindow):
             and source_path
             and self.state.sync_options.mode != SYNC_MODE_UI
         ):
-            final_target = self._auto_match_target(source_path, target_path)
+            final_target = self.target_guard.auto_match(source_path, target_path)
 
         # 用户手动更换目标时，记住其父目录作为目标根，供后续自动匹配递归兜底
-        if target_changed and final_target and Path(final_target).parent.is_dir():
-            self._save_target_root(normalize_path(str(Path(final_target).parent)))
+        if target_changed:
+            self.target_guard.remember_target_root(final_target)
 
         self.state.left_root_path = source_path
         self.state.right_root_path = final_target
@@ -176,7 +172,7 @@ class MainController(MainWindow):
         if self.source_target_bar.paths() != (source_path, final_target):
             self.source_target_bar.set_paths(source_path, final_target)
         # 每次路径变化后都检查一次：来源和目标不同名就在目标框右上角报警
-        self._update_target_name_check()
+        self.target_guard.update_warning()
         self.source_target_bar.refresh_button.setEnabled(bool(source_path and final_target))
         self._append_recent("source", source_path)
         self._append_recent("target", final_target)
@@ -184,121 +180,9 @@ class MainController(MainWindow):
         if source_path and final_target:
             self.refresh_compare()
 
-    def _auto_match_target(self, source_path: str, current_target: str) -> str:
-        """在目标侧寻找与来源末级目录同名的文件夹；找不到则保留原目标。"""
-        name = Path(source_path).name
-        if not name:
-            return current_target
-        roots: list[str] = []
-        if current_target:
-            roots.append(normalize_path(str(Path(current_target).parent)))
-        remembered_root = self._target_root()
-        if remembered_root and remembered_root not in roots:
-            roots.append(remembered_root)
-        # 当前目标本身也查一下：目标若是「装着所有角色的总目录」，同名角色文件夹就在它里面
-        if current_target:
-            current_root = normalize_path(current_target)
-            if current_root not in roots:
-                roots.append(current_root)
-        matched = find_same_name_folder(name, *roots)
-        if matched:
-            normalized = normalize_path(matched)
-            if normalized != current_target:
-                self.transfer_panel.append_log(f"已自动匹配目标文件夹: {normalized}", "info")
-            return normalized
-        if roots:
-            self.transfer_panel.append_log(
-                f"目标目录下未找到同名文件夹“{name}”，已保留原目标。",
-                "warning",
-            )
-        else:
-            self.transfer_panel.append_log(
-                "目标为空，无法自动匹配同名文件夹；请先手动选择一次目标目录。",
-                "warning",
-            )
-        return current_target
-
     def _target_root(self) -> str:
+        """记住的目标根目录（旧名字保留，测试里会用到）。"""
         return self.settings.target_root()
-
-    def _save_target_root(self, root: str) -> None:
-        self.settings.save_target_root(root)
-
-    # ------------------------------------------------------------------
-    # 目标目录防错：来源和目标文件夹名不一致时报警，并提供一键修正
-    # ------------------------------------------------------------------
-    def _target_name_mismatch(self) -> tuple[str, str] | None:
-        """动作/图集模式下，来源和目标文件夹名不同时返回 (来源名, 目标名)；同名或无法比较时返回 None。"""
-        if self.state.sync_options.mode == SYNC_MODE_UI:
-            # UI 资源模式本来就是按文件名跨目录匹配，两边文件夹名不同很正常，不检查
-            return None
-        source = self.state.left_root_path or ""
-        target = self.state.right_root_path or ""
-        if folder_names_match(source, target):
-            return None
-        return Path(source).name, Path(target).name
-
-    def _update_target_name_check(self) -> None:
-        """不同名时在目标框右上角显示红色警告和修正链接；同名时清除警告。"""
-        field = self.source_target_bar.target_field
-        mismatch = self._target_name_mismatch()
-        if mismatch is None:
-            self._target_suggestion = ""
-            field.set_warning("")
-            return
-        source_name, target_name = mismatch
-        suggestion = suggest_target_folder(self.state.left_root_path, self.state.right_root_path)
-        self._target_suggestion = suggestion
-        if suggestion and Path(suggestion).is_dir():
-            # 同名文件夹其实已经存在（比如手动选了总目录），点一下就切过去
-            link_text = f"切换到「{source_name}」"
-            detail = f"点击链接把目标切换到：\n{suggestion}"
-        elif suggestion:
-            # 同名文件夹还不存在：多半是新角色，点一下新建空文件夹并切过去
-            link_text = f"新建「{source_name}」"
-            detail = f"可能是新角色。点击链接会新建空文件夹并把目标切换过去：\n{suggestion}"
-        else:
-            link_text = ""
-            detail = ""
-        field.set_warning(
-            f"与来源「{source_name}」不同名",
-            link_text,
-            tooltip=f"来源文件夹是「{source_name}」，目标文件夹是「{target_name}」，目标可能选错了。\n{detail}".strip(),
-        )
-
-    def _apply_target_suggestion(self) -> None:
-        """点击目标框里的修正链接：同名文件夹不存在就先新建，再把目标切换过去。"""
-        suggestion = self._target_suggestion
-        if not suggestion or self._scan_in_progress or self._transfer_in_progress:
-            return
-        folder = Path(suggestion)
-        if not folder.is_dir():
-            try:
-                # 只新建这一层空文件夹（parents=False：上一级必须已经存在，避免误建一长串目录）。
-                # 在 SVN 里它属于「未加入版本控制」，不提交就不会影响别人。
-                folder.mkdir(parents=False, exist_ok=True)
-            except OSError as exc:
-                self.transfer_panel.append_log(f"新建目标文件夹失败: {suggestion}（{exc}）", "error")
-                QMessageBox.warning(self, "新建失败", f"无法新建目标文件夹：\n{suggestion}\n\n{exc}")
-                return
-            self.transfer_panel.append_log(f"已新建目标文件夹: {suggestion}", "info")
-        source = self.state.left_root_path
-        self.source_target_bar.set_paths(source, suggestion)
-        self.on_paths_changed(source, suggestion)
-
-    def _descend_to_same_name_folder(self, source_path: str, target_root: str) -> str:
-        """在 target_root 里找和来源同名的文件夹；找到就返回它，找不到原样返回 target_root。"""
-        if not source_path or self.state.sync_options.mode == SYNC_MODE_UI:
-            return target_root
-        if folder_names_match(source_path, target_root):
-            # 已经同名，不用再往里找（否则可能误进更深处的同名文件夹）
-            return target_root
-        matched = find_same_name_folder(Path(source_path).name, target_root)
-        if not matched:
-            return target_root
-        matched = normalize_path(matched)
-        self.transfer_panel.append_log(f"已在常用目录中找到同名文件夹: {matched}", "info")
-        return matched
 
     def _check_svn_local_changes(self) -> SvnCheckResult:
         """检查目标目录里有哪些文件在 SVN 有未提交的修改，并把结果写进日志。
@@ -362,7 +246,7 @@ class MainController(MainWindow):
         current_source = self.state.left_root_path or ""
         current_target = self.state.right_root_path or ""
         # 常用目录通常是「装着很多角色的总目录」：里面有和来源同名的文件夹就直接进去
-        normalized = self._descend_to_same_name_folder(current_source, normalized)
+        normalized = self.target_guard.descend_to_same_name(current_source, normalized)
         if current_target and normalize_path(current_target).casefold() == normalized.casefold():
             self.source_target_bar.sync_pinned_state()
             if current_source and self.state.compare_result is None:
@@ -475,7 +359,7 @@ class MainController(MainWindow):
         self.preview_panel.set_ui_mode(is_ui)
         self.transfer_panel.set_ui_mode(is_ui)
         # 切换模式后重新检查：UI 资源模式不检查文件夹名
-        self._update_target_name_check()
+        self.target_guard.update_warning()
         if previous.mode != options.mode or previous.ui_match_strategy != options.ui_match_strategy:
             self.state.ui_target_overrides.clear()
 
@@ -731,7 +615,7 @@ class MainController(MainWindow):
             expand_atlas=not is_ui_mode,
             ui_mode=is_ui_mode,
             # 来源和目标不同名时，确认窗口会显示红字并要求勾选「我已确认」
-            name_mismatch=self._target_name_mismatch(),
+            name_mismatch=self.target_guard.name_mismatch(),
             svn_changes=svn_result.changes,
             svn_note=svn_result.note,
         )
@@ -935,7 +819,7 @@ class MainController(MainWindow):
         self.transfer_panel.reset_progress()
         self.transfer_panel.reset_actions()
         # 路径清空了，警告也一起清掉
-        self._update_target_name_check()
+        self.target_guard.update_warning()
 
     def _restore_recent_paths(self) -> None:
         source, target = self.settings.last_paths()
@@ -949,7 +833,7 @@ class MainController(MainWindow):
         self._restore_backup_config()
         self._restore_sync_options()
         # 启动时恢复了上次的目录，也要检查一次是否同名
-        self._update_target_name_check()
+        self.target_guard.update_warning()
         if source and target:
             self.source_target_bar.set_scan_status("已恢复上次目录，点击“刷新对比”开始扫描", "idle")
 

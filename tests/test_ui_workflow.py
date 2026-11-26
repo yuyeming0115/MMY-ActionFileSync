@@ -772,6 +772,19 @@ class UiWorkflowTests(unittest.TestCase):
         self.assertEqual(controller.state.selected_file_paths, set())
         self._dispose(controller)
 
+    def test_target_guard_is_split_out_of_controller(self) -> None:
+        """目标目录防错已拆到 controllers/target_guard.py：控制器里只留调用，不再有那几个方法。"""
+        from controllers.target_guard import TargetGuard
+
+        controller = MainController()
+        self.assertIsInstance(controller.target_guard, TargetGuard)
+        for old_name in ("_auto_match_target", "_update_target_name_check", "_apply_target_suggestion"):
+            self.assertFalse(hasattr(controller, old_name), f"控制器里还有 {old_name}")
+        # 清空界面会换掉 controller.state；防错模块每次现取 state，所以清空后照样能用
+        controller.clear_all_lists()
+        self.assertIsNone(controller.target_guard.name_mismatch())
+        self._dispose(controller)
+
     def test_jump_to_action_relaxes_filter_and_selects_row(self) -> None:
         actions = [
             self._make_direction_action("NW", "idle", "different"),
