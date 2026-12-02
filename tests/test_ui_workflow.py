@@ -26,7 +26,7 @@ if HAS_QT:
     from utils.path_matcher import normalize_path
     from views.action_diff_panel import ActionDiffPanel
     from views.main_window import MainWindow
-    from views.preview_panel import SinglePreviewWidget
+    from views.preview_panel import PreviewPanel, SinglePreviewWidget
     from views.redundancy_dialog import RedundancyDialog
     from views.transfer_panel import TransferPanel
     from views.transfer_preview_dialog import TransferPreviewDialog
@@ -1277,6 +1277,137 @@ class UiWorkflowTests(unittest.TestCase):
             controller.settings.clear()
             controller.settings.sync()
             self._dispose(controller)
+
+    def test_preview_defaults_to_diff_overlay_and_switches_modes(self) -> None:
+        """3-2：预览区默认进入「差异叠加」，可无损切换「并排」与「差异闪烁」。"""
+        from models.preview_item import PreviewItem
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            left_png = root / "left.png"
+            right_png = root / "right.png"
+            img_r = Image.new("RGBA", (48, 48), (40, 40, 40, 255))
+            img_r.save(right_png)
+            img_l = img_r.copy()
+            for x in range(16, 32):
+                for y in range(16, 32):
+                    img_l.putpixel((x, y), (255, 255, 255, 255))
+            img_l.save(left_png)
+
+            panel = PreviewPanel()
+            panel.resize(780, 480)
+            panel.show()
+            self.app.processEvents()
+
+            self.assertEqual(panel.preview_mode, "diff")
+            self.assertTrue(panel.diff_overlay_button.isChecked())
+
+            panel.set_preview(
+                "left",
+                PreviewItem("left", "SE/attack", str(left_png), str(left_png), [str(left_png)], 80, 1, 48, 48, "ready"),
+            )
+            panel.set_preview(
+                "right",
+                PreviewItem("right", "SE/attack", str(right_png), str(right_png), [str(right_png)], 80, 1, 48, 48, "ready"),
+            )
+            self.app.processEvents()
+
+            self.assertEqual(panel.right_preview.role_label.text(), "差异高亮")
+            self.assertFalse(panel.right_preview._override_pixmap.isNull())
+            self.assertIn("变化", panel.diff_summary_label.text())
+
+            # 切到并排：清除差异叠加层、恢复原图标题；再切到闪烁进入闪烁页
+            panel.parallel_button.click()
+            self.assertEqual(panel.preview_mode, "parallel")
+            self.assertEqual(panel.right_preview.role_label.text(), "目标｜SVN")
+            self.assertTrue(panel.right_preview._override_pixmap.isNull())
+
+            panel.blink_button.click()
+            self.assertEqual(panel.preview_mode, "blink")
+            self.assertEqual(panel.preview_stack.currentIndex(), 1)
+            self._dispose(panel)
+
+    def test_frame_timeline_highlights_changed_frames_and_clicks_jump(self) -> None:
+        """3-2：帧时间轴把有变化的帧标橙色，点击即跳转到该帧并停住播放。"""
+        from models.preview_item import PreviewItem
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            l_dir = root / "left"
+            r_dir = root / "right"
+            l_dir.mkdir()
+            r_dir.mkdir()
+            left_frames: list[str] = []
+            right_frames: list[str] = []
+            for idx in range(1, 5):
+                lp = l_dir / f"f_{idx:03d}.png"
+                rp = r_dir / f"f_{idx:03d}.png"
+                Image.new("RGBA", (32, 32), (60, 60, 60, 255)).save(lp)
+                color_r = (220, 40, 40, 255) if idx == 2 else (60, 60, 60, 255)
+                Image.new("RGBA", (32, 32), color_r).save(rp)
+                left_frames.append(str(lp))
+                right_frames.append(str(rp))
+
+            panel = PreviewPanel()
+            panel.resize(780, 480)
+            panel.show()
+            panel.set_preview("left", PreviewItem("left", "SE/attack", str(l_dir), None, left_frames, 80, 4, 32, 32, "ready"))
+            panel.set_preview("right", PreviewItem("right", "SE/attack", str(r_dir), None, right_frames, 80, 4, 32, 32, "ready"))
+            self.app.processEvents()
+
+            self.assertTrue(panel.timeline_row_widget.isVisibleTo(panel))
+            self.assertEqual(panel.frame_timeline.frame_count(), 4)
+            self.assertEqual(panel.frame_timeline.changed_indices(), [1])
+
+            # 点击时间轴第 2 帧（index=1）所在的矩形中心
+            rect = panel.frame_timeline._segment_rect(1)
+            QTest.mouseClick(panel.frame_timeline, Qt.LeftButton, Qt.NoModifier, rect.center())
+            self.assertEqual(panel.frame_slider.value(), 1)
+            self.assertEqual(panel.frame_label.text(), "2 / 4")
+            self.assertFalse(panel._play_timer.isActive())
+            self.assertFalse(panel.right_preview._override_pixmap.isNull())
+            self._dispose(panel)
+
+    def test_zoom_and_offset_tucked_in_more_menu_and_persist(self) -> None:
+        """3-2：缩放和 Y 位移收进「⋯」弹出菜单，主工具条不拥挤且重启仍持久化。"""
+        settings = create_app_settings()
+        settings.clear()
+        settings.sync()
+
+        window = MainWindow()
+        window.resize(window.minimumSize())
+        window.show()
+        self.app.processEvents()
+
+        panel = window.preview_panel
+        self.assertIsNotNone(panel.more_button.menu())
+        self.assertFalse(panel.zoom_slider.isVisibleTo(window))
+        self.assertFalse(panel.offset_slider.isVisibleTo(window))
+
+        panel.zoom_slider.setValue(150)
+        panel.offset_slider.setValue(-20)
+        self.assertEqual(panel.adjust_summary_label.text(), "150% · Y-20")
+
+        clipped: list[str] = []
+        for button in window.findChildren(QAbstractButton):
+            if not button.isVisible() or not button.text():
+                continue
+            hint = button.sizeHint()
+            if button.width() + 1 < hint.width() or button.height() + 1 < hint.height():
+                clipped.append(f"{button.text()}({button.width()}×{button.height()} < {hint.width()}×{hint.height()})")
+        self.assertFalse(clipped, f"1280×720 下存在按钮裁切: {clipped}")
+
+        window.close()
+        window.deleteLater()
+        self.app.processEvents()
+
+        window2 = MainWindow()
+        self.assertEqual(window2.preview_panel.zoom_slider.value(), 150)
+        self.assertEqual(window2.preview_panel.offset_slider.value(), -20)
+        self.assertEqual(window2.preview_panel.adjust_summary_label.text(), "150% · Y-20")
+        self._dispose(window2)
+        settings.clear()
+        settings.sync()
 
     def test_compass_toggle_persists_across_restart(self) -> None:
         settings = create_app_settings()
