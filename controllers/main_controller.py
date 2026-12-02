@@ -24,6 +24,7 @@ from utils.hash_utils import HashCache
 from utils.svn_status import SvnCheckResult, check_local_changes
 from utils.app_settings import parse_bool
 from controllers.target_guard import TargetGuard
+from controllers.transfer_coordinator import TransferCoordinator
 from utils.path_matcher import normalize_path
 from utils.pinned_paths import (
     add_pinned_path,
@@ -66,6 +67,8 @@ class MainController(MainWindow):
         self._closing = False
         # 目标目录防错（自动匹配同名文件夹、不同名报警、一键修正），代码在 controllers/target_guard.py
         self.target_guard = TargetGuard(self)
+        # 传输协调器独立管理确认窗口、SVN 检查和传输回调，宿主仍负责线程簿记。
+        self.transfer_coordinator = TransferCoordinator(self)
 
         self.source_target_bar.path_changed.connect(self.on_paths_changed)
         self.source_target_bar.refresh_requested.connect(self.refresh_compare)
@@ -91,7 +94,7 @@ class MainController(MainWindow):
         self.action_diff_panel.jump_filter_relaxed.connect(self._on_jump_filter_relaxed)
         self.action_diff_panel.conflict_target_selected.connect(self.on_conflict_target_selected)
         self.transfer_panel.transfer_requested.connect(self.show_transfer_preview)
-        self.transfer_panel.cancel_requested.connect(self.cancel_transfer)
+        self.transfer_panel.cancel_requested.connect(self.transfer_coordinator.cancel_transfer)
         self.transfer_panel.clear_selection_requested.connect(self.action_diff_panel.clear_selection)
         self.preview_panel.path_dropped.connect(self._on_preview_path_dropped)
         self.preview_panel.direction_clicked.connect(self._on_compass_direction_clicked)
@@ -183,26 +186,6 @@ class MainController(MainWindow):
     def _target_root(self) -> str:
         """记住的目标根目录（旧名字保留，测试里会用到）。"""
         return self.settings.target_root()
-
-    def _check_svn_local_changes(self) -> SvnCheckResult:
-        """检查目标目录里有哪些文件在 SVN 有未提交的修改，并把结果写进日志。
-
-        检查一般不到 1 秒；期间鼠标显示为等待状态，最多等 15 秒，超时就跳过。
-        """
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            result = check_local_changes(self.state.right_root_path)
-        finally:
-            # 不管检查成功还是出错，都要把鼠标恢复正常
-            QApplication.restoreOverrideCursor()
-        if result.note:
-            self.transfer_panel.append_log(result.note, "info")
-        if result.changes:
-            self.transfer_panel.append_log(
-                f"SVN 检查：目标目录里有 {len(result.changes)} 个文件存在未提交的修改，请在确认窗口中留意。",
-                "warning",
-            )
-        return result
 
     def _on_preview_path_dropped(self, role: str, path: str) -> None:
         """预览画布拖入目录：按 role 更新对应来源/目标目录并触发对比。"""
@@ -571,238 +554,18 @@ class MainController(MainWindow):
         role = "来源" if side == "left" else "目标"
         self.transfer_panel.append_log(f"{role}预览失败: {message}", "error")
 
-    def _build_transfer_metadata(
-        self,
-    ) -> tuple[dict[str, str], dict[str, tuple[tuple[int, int], tuple[int, int]]]]:
-        target_map: dict[str, str] = {}
-        dimension_mismatches: dict[str, tuple[tuple[int, int], tuple[int, int]]] = {}
-        for action in self.state.action_items:
-            for file_item in action.file_diffs:
-                if file_item.resolved_target_relative_path != file_item.relative_path:
-                    target_map[file_item.relative_path] = file_item.resolved_target_relative_path
-                if (
-                    file_item.has_dimension_mismatch
-                    and file_item.source_dimensions is not None
-                    and file_item.target_dimensions is not None
-                ):
-                    dimension_mismatches[file_item.relative_path] = (
-                        file_item.source_dimensions,
-                        file_item.target_dimensions,
-                    )
-        return target_map, dimension_mismatches
+    def _build_transfer_metadata(self):
+        return self.transfer_coordinator._build_transfer_metadata()
 
-    def show_transfer_preview(self) -> None:
-        paths = sorted(self.state.selected_file_paths)
-        if not paths:
-            QMessageBox.information(self, "提示", "请先勾选要传输的动作或文件。")
-            return
-        backup_enabled, backup_dir = self.source_target_bar.backup_config()
-        is_ui_mode = self.state.sync_options.mode == SYNC_MODE_UI
-        target_map, dimension_mismatches = self._build_transfer_metadata()
-        # 覆盖前检查 SVN 本地修改（只读、不联网）；找不到 svn 命令时自动跳过，不影响传输
-        svn_result = self._check_svn_local_changes()
-        dialog = TransferPreviewDialog(
-            self.state.left_root_path,
-            self.state.right_root_path,
-            paths,
-            self.action_diff_service.file_to_action(self.state.action_items),
-            backup_enabled=backup_enabled,
-            backup_dir=backup_dir,
-            action_statuses={action.relative_path: action.status for action in self.state.action_items},
-            parent=self,
-            target_map=target_map or None,
-            dimension_mismatches=dimension_mismatches or None,
-            expand_atlas=not is_ui_mode,
-            ui_mode=is_ui_mode,
-            # 来源和目标不同名时，确认窗口会显示红字并要求勾选「我已确认」
-            name_mismatch=self.target_guard.name_mismatch(),
-            svn_changes=svn_result.changes,
-            svn_note=svn_result.note,
-        )
-        try:
-            accepted = dialog.exec() == QDialog.DialogCode.Accepted
-            selected = dialog.selected_paths() if accepted else []
-        finally:
-            dialog.deleteLater()
-        if not accepted:
-            return
-        final_paths = selected
-        if not final_paths:
-            return
-        self.action_diff_panel.set_selected_paths(set(final_paths))
-        self._start_transfer(final_paths)
+    def show_transfer_preview(self):
+        return self.transfer_coordinator.show_transfer_preview()
 
-    def _start_transfer(self, relative_paths: list[str]) -> None:
-        is_ui_mode = self.state.sync_options.mode == SYNC_MODE_UI
-        target_map, _ = self._build_transfer_metadata()
-        job = self.transfer_service.build_job_for_files(
-            self.state.left_root_path,
-            self.state.right_root_path,
-            relative_paths,
-            target_map=target_map or None,
-            expand_atlas=not is_ui_mode,
-        )
-        if job.total_files == 0:
-            QMessageBox.information(self, "提示", "选中范围内没有可复制文件。")
-            return
-        backup_enabled, backup_dir = self.source_target_bar.backup_config()
-        if backup_enabled:
-            try:
-                backup_dir = BackupService.validate_backup_dir(
-                    self.state.left_root_path,
-                    self.state.right_root_path,
-                    backup_dir,
-                )
-            except ValueError as exc:
-                self.transfer_panel.append_log(f"传输前备份校验失败: {exc}", "error")
-                QMessageBox.warning(self, "备份目录不可用", str(exc))
-                return
-        self.transfer_panel.reset_progress()
-        self._backup_aborted = False
-        self._backup_aborted_reason = ""
-        self._transfer_in_progress = True
-        self._transfer_cancel_token = CancellationToken()
-        self.transfer_panel.set_busy(True)
-        self.source_target_bar.set_busy(True)
-        self.action_diff_panel.set_controls_enabled(False)
-        self._success = 0
-        self._failed = 0
-        self._skipped = 0
-        self.transfer_panel.append_log(f"开始传输，共 {job.total_files} 个文件。", "info")
-        self._run_transfer_worker(
-            TransferWorker(
-                job,
-                cancel_token=self._transfer_cancel_token,
-                backup_enabled=backup_enabled,
-                backup_dir=backup_dir,
-                left_root=self.state.left_root_path,
-                right_root=self.state.right_root_path,
-            )
-        )
+    def _start_transfer(self, relative_paths):
+        return self.transfer_coordinator._start_transfer(relative_paths)
 
     def cancel_transfer(self) -> None:
-        """请求取消当前传输。"""
-        if self._transfer_cancel_token:
-            self._transfer_cancel_token.cancel()
-            self.transfer_panel.append_log("正在取消传输…", "warning")
-
-    def _run_transfer_worker(self, worker: TransferWorker) -> None:
-        thread = QThread(self)
-        worker.moveToThread(thread)
-        worker.backup_started.connect(self._on_backup_started)
-        worker.backup_progress.connect(self._on_backup_progress)
-        worker.backup_finished.connect(self._on_backup_finished)
-        worker.backup_skipped.connect(self._on_backup_skipped)
-        worker.backup_failed.connect(self._on_backup_failed)
-        worker.job_started.connect(self._on_job_started)
-        worker.file_started.connect(self._on_file_started)
-        worker.progress_changed.connect(self._on_progress_changed)
-        worker.file_finished.connect(self._on_file_finished)
-        worker.job_completed.connect(self._on_job_completed)
-        worker.job_failed.connect(self._on_transfer_error)
-        worker.job_completed.connect(thread.quit)
-        thread.started.connect(worker.run)
-        thread.finished.connect(thread.deleteLater)
-        thread.finished.connect(lambda: self._release_worker(worker, thread))
-        self._active_threads.append(thread)
-        self._active_workers.append(worker)
-        thread.start()
-
-    def _on_backup_started(self, total_files: int) -> None:
-        self.transfer_panel.set_progress(0, total_files, prefix="备份进度")
-        self.transfer_panel.status_label.setText(f"正在备份旧文件 (0/{total_files})")
-        self.transfer_panel.append_log(
-            f"开始传输前备份：共 {total_files} 个将被覆盖的目标旧文件。",
-            "info",
-        )
-
-    def _on_backup_progress(self, current: int, total: int, relative_path: str) -> None:
-        self.transfer_panel.set_progress(current, total, prefix="备份进度")
-        self.transfer_panel.status_label.setText(f"正在备份旧文件: {relative_path} ({current}/{total})")
-
-    def _on_backup_finished(self, created: bool, zip_path: str, file_count: int, total_bytes: int) -> None:
-        if created:
-            self.transfer_panel.append_log(
-                f"传输前备份完成：{file_count} 个旧文件 ({self._format_size(total_bytes)}) -> {zip_path}",
-                "success",
-            )
-
-    def _on_backup_skipped(self, reason: str) -> None:
-        self.transfer_panel.append_log(f"传输前备份：{reason}", "info")
-
-    def _on_backup_failed(self, message: str) -> None:
-        self._backup_aborted = True
-        self._backup_aborted_reason = message
-
-    def _on_job_started(self, total_files: int) -> None:
-        self._total_files = total_files
-        self.transfer_panel.set_progress(0, total_files)
-
-    def _on_file_started(self, index: int, relative_path: str, total_bytes: int) -> None:
-        self.transfer_panel.set_file_started(relative_path)
-        self.transfer_panel.append_log(
-            f"[{index}/{self._total_files}] 开始复制: {relative_path} ({self._format_size(total_bytes)})",
-            "info",
-        )
-
-    def _on_progress_changed(self, copied: int, total: int) -> None:
-        # 只更新进度条，不改动 status_label（避免反复冲掉文件名/统计）
-        if total:
-            percent = copied * 100 // total
-            self.transfer_panel.set_file_progress(percent)
-
-    def _on_file_finished(self, index: int, relative_path: str, success: bool) -> None:
-        if success:
-            self._success += 1
-        else:
-            self._failed += 1
-        self.transfer_panel.set_progress(index, self._total_files)
-        self.transfer_panel.set_stats(self._success, self._failed, self._skipped)
-        self.transfer_panel.append_log(
-            f"[{index}/{self._total_files}] {'完成' if success else '失败'}: {relative_path}",
-            "success" if success else "error",
-        )
-
-    def _on_transfer_error(self, message: str) -> None:
-        self.transfer_panel.append_log(message, "error")
-
-    def _on_job_completed(self, success: int, failed: int, skipped: int) -> None:
-        self._transfer_in_progress = False
-        self._transfer_cancel_token = None
-        self.transfer_panel.set_stats(success, failed, skipped)
-        if self._backup_aborted:
-            reason = self._backup_aborted_reason or "未知错误"
-            self._backup_aborted = False
-            self._backup_aborted_reason = ""
-            self.transfer_panel.set_busy(False)
-            self.transfer_panel.set_transfer_enabled(True)
-            self.source_target_bar.set_busy(False)
-            self.action_diff_panel.set_controls_enabled(True)
-            if not self._closing:
-                QMessageBox.critical(
-                    self,
-                    "传输前备份失败",
-                    f"备份失败，已中止本次传输（目标目录文件未被修改）：\n{reason}",
-                )
-            return
-        was_cancelled = skipped > 0
-        if was_cancelled:
-            self.transfer_panel.append_log(
-                f"传输已取消（成功 {success} · 失败 {failed} · 跳过 {skipped}）。",
-                "warning",
-            )
-        else:
-            self.transfer_panel.append_log(
-                "传输完成，正在重新扫描。",
-                "success" if failed == 0 else "warning",
-            )
-        self.transfer_panel.set_busy(False)
-        self.source_target_bar.set_busy(False)
-        self.action_diff_panel.set_controls_enabled(True)
-        self.transfer_panel.set_transfer_enabled(True)
-        # 取消或窗口关闭时不复扫，避免用户等待
-        if not was_cancelled and not self._closing:
-            QTimer.singleShot(0, self.refresh_compare)
+        """保留旧的控制器入口，实际取消动作交给传输协调器。"""
+        self.transfer_coordinator.cancel_transfer()
 
     def clear_all_lists(self) -> None:
         if self._scan_in_progress or self._transfer_in_progress:
@@ -894,6 +657,18 @@ class MainController(MainWindow):
     def _parse_bool_setting(value: object, default: bool = True) -> bool:
         # 实际的判断逻辑已移到 utils/app_settings.py 的 parse_bool，这里保留旧名字方便旧代码调用
         return parse_bool(value, default)
+
+    def _run_transfer_thread(self, worker) -> None:
+        # 传输协调器复用这里的统一线程簿记，避免它直接管理主控制器线程列表。
+        thread = QThread(self)
+        worker.moveToThread(thread)
+        worker.job_completed.connect(thread.quit)
+        thread.finished.connect(thread.deleteLater)
+        thread.finished.connect(lambda: self._release_worker(worker, thread))
+        thread.started.connect(worker.run)
+        self._active_threads.append(thread)
+        self._active_workers.append(worker)
+        thread.start()
 
     def _run_worker(self, worker, finished, failed) -> None:
         thread = QThread(self)

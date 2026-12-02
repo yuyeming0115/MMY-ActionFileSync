@@ -785,6 +785,29 @@ class UiWorkflowTests(unittest.TestCase):
         self.assertIsNone(controller.target_guard.name_mismatch())
         self._dispose(controller)
 
+    def test_transfer_coordinator_is_split_out_of_controller(self) -> None:
+        """传输协调已拆出，清空界面后仍通过宿主读取最新 state。"""
+        from controllers.transfer_coordinator import TransferCoordinator
+
+        controller = MainController()
+        self.assertIsInstance(controller.transfer_coordinator, TransferCoordinator)
+        for old_name in ("_on_job_completed", "_check_svn_local_changes"):
+            self.assertFalse(hasattr(controller, old_name), f"控制器里还有 {old_name}")
+        controller.clear_all_lists()
+        self.assertEqual(controller.transfer_coordinator._build_transfer_metadata(), ({}, {}))
+        self._dispose(controller)
+
+    def test_transfer_coordinator_lives_in_controller_thread(self) -> None:
+        """协调器必须住在主线程，防止传输回调跑到后台线程导致崩溃。"""
+        from PySide6.QtCore import QObject
+        from controllers.transfer_coordinator import TransferCoordinator
+
+        controller = MainController()
+        self.assertIsInstance(controller.transfer_coordinator, QObject)
+        self.assertIsInstance(controller.transfer_coordinator, TransferCoordinator)
+        self.assertIs(controller.transfer_coordinator.thread(), controller.thread())
+        self._dispose(controller)
+
     def test_jump_to_action_relaxes_filter_and_selects_row(self) -> None:
         actions = [
             self._make_direction_action("NW", "idle", "different"),

@@ -3,6 +3,7 @@
 - 编写日期:2026-11-26
 - 对应版本:v0.2.5(最新提交:2026-11-25「支持 UI 资源单图对比、跨层级同名匹配与尺寸预警传输」)
 - 配套示意图:[MMY-ActionFileSync_新布局示意.html](MMY-ActionFileSync_新布局示意.html)(双击用浏览器打开,格子可以点击、勾选)
+- **2026-12-02 更新**:开发工具从 Codex 切换到反重力(Antigravity)。当前进度、未提交的改动和后续每一步的详细说明,见 [MMY-ActionFileSync_后续工作交接方案.md](MMY-ActionFileSync_后续工作交接方案.md)。
 
 > 分析依据:主控制器、主窗口、四个主要面板、传输与比对服务的代码,当前运行截图,以及 git 提交记录。
 > 未覆盖:`atlas_scan_service.py`、`atlas_folder_adapter.py`、`atlas_naming.py`、`test_atlas_support.py` 读取时被拒绝,未分析;也没有实际运行测试。
@@ -194,7 +195,7 @@
 - [x] 2-2 设置读写集中到一处:`utils/app_settings.py`,界面和控制器只调用它的方法(有测试检查,不允许再直接写 settings.value)
 - [ ] 2-3 拆分 MainController,分几次小提交:
   - [x] 2-3a 目标目录防错 → `controllers/target_guard.py`
-  - [ ] 2-3b 传输协调(SVN 检查、确认窗口、备份/传输进度回调)→ `controllers/transfer_coordinator.py`
+  - [x] 2-3b 传输协调(SVN 检查、确认窗口、备份/传输进度回调)→ `controllers/transfer_coordinator.py`
   - [ ] 2-3c 扫描协调(刷新对比、扫描完成处理、预览加载)→ `controllers/scan_coordinator.py`
   - [ ] 2-3d 常用目录与最近目录 → `controllers/path_presets.py`
   - [ ] 2-3e 控制器改为「组合窗口」而不是「继承窗口」
