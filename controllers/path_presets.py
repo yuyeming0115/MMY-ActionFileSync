@@ -107,7 +107,7 @@ class PathPresets:
         if not Path(normalized).is_dir():
             host.transfer_panel.append_log(f"右侧常用目录不存在: {normalized}", "warning")
             reply = QMessageBox.question(
-                host,
+                host.window,
                 "常用目录不存在",
                 f"右侧常用目录不存在或暂不可访问：\n{normalized}\n\n是否将其从右侧常用目录中取消固定？",
                 QMessageBox.Yes | QMessageBox.No,
@@ -148,7 +148,7 @@ class PathPresets:
         """通过目录选择器添加并固定右侧常用目录。"""
         host = self._host
         path = QFileDialog.getExistingDirectory(
-            host,
+            host.window,
             "选择要固定的右侧常用目录",
             host.state.right_root_path or "",
         )

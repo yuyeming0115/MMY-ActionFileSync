@@ -14,6 +14,7 @@
 - 表格列宽：动作清单的动作/文件列也改为可手动拖动（不再反向挤压状态、变化、大小列）；状态、变化、大小列同样可拖动；文字放不下时自动加宽；表头右键可「自动调整列宽」，确认窗口还可「恢复默认列宽」；表头分隔线更明显。
 
 ### 内部重构（界面和功能不变）
+- 拆分主控制器（第 5 步）：`MainController` 改为通过 `QObject` 组合 `MainWindow`（不再直接继承窗口），窗口关闭改走 `set_close_guard` 守卫，所有弹窗父窗口明确指向 `controller.window`。
 - 拆分主控制器（第 4 步）：常用/最近目录与路径预设拆到 `controllers/path_presets.py`，传输前备份设置拆到 `controllers/backup_settings.py`。
 - 拆分主控制器（第 3 步）：扫描协调（刷新对比、模式切换、冲突目标指定、扫描结果/失败回调、预览加载、朝向罗盘联动）从 `main_controller.py` 拆到 `controllers/scan_coordinator.py`。
 - 拆分主控制器（第 2 步）：传输协调（SVN 检查、确认窗口、备份/传输进度回调）从 `main_controller.py` 拆到 `controllers/transfer_coordinator.py`。

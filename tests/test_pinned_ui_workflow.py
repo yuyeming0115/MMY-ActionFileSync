@@ -671,7 +671,7 @@ class PinnedTargetUiTests(unittest.TestCase):
     @staticmethod
     def _dismiss_modal_question(widget) -> None:
         modal = QApplication.activeModalWidget()
-        if isinstance(modal, QMessageBox) and modal.parent() is widget:
+        if isinstance(modal, QMessageBox) and modal.parent() in (widget, getattr(widget, "window", None)):
             yes = modal.button(QMessageBox.StandardButton.Yes)
             if yes is not None:
                 yes.click()

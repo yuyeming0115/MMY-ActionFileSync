@@ -80,11 +80,11 @@ class TransferCoordinator(QObject):
         return target_map, dimension_mismatches
 
     def show_transfer_preview(self) -> None:
-        """显示传输确认窗口；窗口 parent 仍然是主控制器。"""
+        """显示传输确认窗口；窗口 parent 使用宿主组合的主窗口。"""
         host = self._host
         paths = sorted(host.state.selected_file_paths)
         if not paths:
-            QMessageBox.information(host, "提示", "请先勾选要传输的动作或文件。")
+            QMessageBox.information(host.window, "提示", "请先勾选要传输的动作或文件。")
             return
         backup_enabled, backup_dir = host.source_target_bar.backup_config()
         is_ui_mode = host.state.sync_options.mode == SYNC_MODE_UI
@@ -101,7 +101,7 @@ class TransferCoordinator(QObject):
             action_statuses={
                 a.relative_path: a.status for a in host.state.action_items
             },
-            parent=host,
+            parent=host.window,
             target_map=target_map or None,
             dimension_mismatches=dimension_mismatches or None,
             expand_atlas=not is_ui_mode,
@@ -137,7 +137,7 @@ class TransferCoordinator(QObject):
             expand_atlas=not is_ui_mode,
         )
         if job.total_files == 0:
-            QMessageBox.information(host, "提示", "选中范围内没有可复制文件。")
+            QMessageBox.information(host.window, "提示", "选中范围内没有可复制文件。")
             return
         backup_enabled, backup_dir = host.source_target_bar.backup_config()
         if backup_enabled:
@@ -147,7 +147,7 @@ class TransferCoordinator(QObject):
                 )
             except ValueError as exc:
                 host.transfer_panel.append_log(f"传输前备份校验失败: {exc}", "error")
-                QMessageBox.warning(host, "备份目录不可用", str(exc))
+                QMessageBox.warning(host.window, "备份目录不可用", str(exc))
                 return
         host.transfer_panel.reset_progress()
         host._backup_aborted = False
@@ -302,7 +302,7 @@ class TransferCoordinator(QObject):
             host.action_diff_panel.set_controls_enabled(True)
             if not host._closing:
                 QMessageBox.critical(
-                    host,
+                    host.window,
                     "传输前备份失败",
                     f"备份失败，已中止本次传输（目标目录文件未被修改）：\n{reason}",
                 )

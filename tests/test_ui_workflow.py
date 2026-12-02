@@ -6,6 +6,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from models.action_diff import ActionDiffItem, FileDiffItem
 from models.preview_item import PreviewItem
@@ -892,6 +893,32 @@ class UiWorkflowTests(unittest.TestCase):
         self.assertEqual(controller.state.left_root_path, "")
         self._dispose(controller)
 
+    def test_main_controller_composes_main_window_instead_of_inheriting(self) -> None:
+        """2-3e：主控制器改为组合 MainWindow，协调器仍在主线程且关闭守卫有效。"""
+        controller = MainController()
+        self.assertNotIsInstance(controller, MainWindow)
+        self.assertIsInstance(controller.window, MainWindow)
+        self.assertIs(controller.source_target_bar, controller.window.source_target_bar)
+        self.assertIs(controller.scan_coordinator.thread(), controller.thread())
+        self.assertIs(controller.transfer_coordinator.thread(), controller.thread())
+
+        class _DummyRunningThread:
+            @staticmethod
+            def isRunning() -> bool:
+                return True
+
+        controller._active_threads.append(_DummyRunningThread())  # type: ignore[arg-type]
+        try:
+            with patch.object(QMessageBox, "question", return_value=QMessageBox.No) as mock_question:
+                closed = controller.window.close()
+        finally:
+            controller._active_threads.clear()
+
+        self.assertFalse(closed)
+        self.assertEqual(mock_question.call_count, 1)
+        self.assertIs(mock_question.call_args.args[0], controller.window)
+        self._dispose(controller)
+
     def test_jump_to_action_relaxes_filter_and_selects_row(self) -> None:
         actions = [
             self._make_direction_action("NW", "idle", "different"),
@@ -1502,7 +1529,7 @@ class UiWorkflowTests(unittest.TestCase):
     @staticmethod
     def _dismiss_modal_question(widget) -> None:
         modal = QApplication.activeModalWidget()
-        if isinstance(modal, QMessageBox) and modal.parent() is widget:
+        if isinstance(modal, QMessageBox) and modal.parent() in (widget, getattr(widget, "window", None)):
             yes = modal.button(QMessageBox.StandardButton.Yes)
             if yes is not None:
                 yes.click()
@@ -1682,7 +1709,7 @@ class RedundancyDialogTests(unittest.TestCase):
     @staticmethod
     def _dismiss_modal_question(widget) -> None:
         modal = QApplication.activeModalWidget()
-        if isinstance(modal, QMessageBox) and modal.parent() is widget:
+        if isinstance(modal, QMessageBox) and modal.parent() in (widget, getattr(widget, "window", None)):
             yes = modal.button(QMessageBox.StandardButton.Yes)
             if yes is not None:
                 yes.click()
@@ -2082,7 +2109,7 @@ class ExtraFilesAlertUiTests(unittest.TestCase):
                 modal = QApplication.activeModalWidget()
                 observed["is_dialog"] = isinstance(modal, TransferPreviewDialog)
                 if isinstance(modal, TransferPreviewDialog):
-                    observed["parent_is_ctrl"] = modal.parent() is controller
+                    observed["parent_is_window"] = modal.parent() is controller.window
                     observed["fg"] = modal._extra_fg.name()
                     observed["visible"] = modal.extra_warning_label.isVisibleTo(modal)
                     observed["status"] = modal.tree.topLevelItem(0).child(0).text(2)
@@ -2095,7 +2122,7 @@ class ExtraFilesAlertUiTests(unittest.TestCase):
                 observed,
                 {
                     "is_dialog": True,
-                    "parent_is_ctrl": True,
+                    "parent_is_window": True,
                     "fg": "#ff6b5e",
                     "visible": True,
                     "status": "新增 · 多出",

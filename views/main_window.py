@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtWidgets import QMainWindow, QSplitter, QVBoxLayout, QWidget
 
@@ -16,6 +18,8 @@ class MainWindow(QMainWindow):
         super().__init__()
         # 所有设置都通过 AppSettings 读写（键名和类型转换都集中在 utils/app_settings.py）
         self.settings = AppSettings()
+        # 主窗口不直接管理后台线程，关闭前先通过这个守卫询问控制器是否允许退出
+        self._close_guard: Callable[[], bool] | None = None
         self.setWindowTitle(f"MMY-Tools · Action File Sync v{APP_VERSION}")
         self.resize(1440, 900)
         self.setMinimumSize(1280, 720)
@@ -61,7 +65,15 @@ class MainWindow(QMainWindow):
         self._apply_style()
         self._restore_layout()
 
+    def set_close_guard(self, guard: Callable[[], bool] | None) -> None:
+        """注册窗口关闭守卫：返回 False 时阻止关闭，返回 True 后继续保存布局并退出。"""
+        # 控制器改成组合窗口后，用回调拦截关闭事件，避免窗口反向依赖控制器
+        self._close_guard = guard
+
     def closeEvent(self, event) -> None:  # type: ignore[override]
+        if self._close_guard is not None and not self._close_guard():
+            event.ignore()
+            return
         self.settings.save_window_state(
             geometry=self.saveGeometry(),
             splitter=self.main_splitter.saveState(),

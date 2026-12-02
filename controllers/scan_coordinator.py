@@ -218,7 +218,7 @@ class ScanCoordinator(QObject):
             host.source_target_bar.set_scan_status("扫描失败", "error")
             host.transfer_panel.append_log(message, "error")
             if not host._closing:
-                QMessageBox.critical(host, "扫描失败", message)
+                QMessageBox.critical(host.window, "扫描失败", message)
         self._run_pending_refresh()
 
     def _run_pending_refresh(self) -> None:

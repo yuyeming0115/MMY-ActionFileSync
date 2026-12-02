@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QThread
+from PySide6.QtCore import QObject, QThread
 # 保留 QDesktopServices / QFileDialog 导出：既有测试会通过 controllers.main_controller.* 打桩它们的方法
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
@@ -24,9 +24,14 @@ from views.main_window import MainWindow
 from views.redundancy_dialog import RedundancyDialog
 
 
-class MainController(MainWindow):
-    def __init__(self) -> None:
+class MainController(QObject):
+    """主控制器：通过组合持有 MainWindow，不再直接继承窗口控件。"""
+
+    def __init__(self, window: MainWindow | None = None) -> None:
+        # 保留 QObject 基类，让工作线程和 Scan/Transfer 协调器仍归属主线程事件循环
         super().__init__()
+        self.window = window if window is not None else MainWindow()
+        self.window.set_close_guard(self._handle_window_close)
         # 勾选状态只存一份：AppState 直接用动作清单里的那个仓库
         self.state = AppState(selection=self.action_diff_panel.selection)
         self._hash_cache = HashCache()
@@ -89,18 +94,90 @@ class MainController(MainWindow):
 
         self.path_presets.restore_initial_state()
 
-    def closeEvent(self, event) -> None:  # type: ignore[override]
+    @property
+    def settings(self):
+        """转发主窗口设置对象，兼容既有调用。"""
+        return self.window.settings
+
+    @property
+    def source_target_bar(self):
+        """转发顶部路径栏控件，兼容既有调用与测试。"""
+        return self.window.source_target_bar
+
+    @property
+    def action_diff_panel(self):
+        """转发左侧动作清单面板，兼容既有调用与测试。"""
+        return self.window.action_diff_panel
+
+    @property
+    def preview_panel(self):
+        """转发右侧预览面板，兼容既有调用与测试。"""
+        return self.window.preview_panel
+
+    @property
+    def transfer_panel(self):
+        """转发底部传输状态面板，兼容既有调用与测试。"""
+        return self.window.transfer_panel
+
+    @property
+    def action_container(self):
+        """转发左侧分栏容器，兼容既有一致性检查测试。"""
+        return self.window.action_container
+
+    @property
+    def preview_container(self):
+        """转发右侧分栏容器，兼容既有一致性检查测试。"""
+        return self.window.preview_container
+
+    @property
+    def main_splitter(self):
+        """转发左右分栏器，兼容既有一致性检查测试。"""
+        return self.window.main_splitter
+
+    def show(self) -> None:
+        """转发显示主窗口，兼容直接调用 controller.show() 的既有测试。"""
+        self.window.show()
+
+    def resize(self, *args, **kwargs) -> None:
+        """转发调整主窗口大小，兼容既有测试。"""
+        self.window.resize(*args, **kwargs)
+
+    def minimumSize(self):
+        """转发主窗口最小尺寸，兼容既有测试。"""
+        return self.window.minimumSize()
+
+    def minimumWidth(self) -> int:
+        """转发主窗口最小宽度，兼容既有测试。"""
+        return self.window.minimumWidth()
+
+    def close(self) -> bool:
+        """转发关闭主窗口，触发 MainWindow.closeEvent 与关闭守卫。"""
+        return self.window.close()
+
+    def findChildren(self, *args, **kwargs):
+        """在主窗口的控件树里查找子控件，兼容既有 UI 巡检测试。"""
+        return self.window.findChildren(*args, **kwargs)
+
+    def deleteLater(self) -> None:
+        """释放控制器时一并延迟销毁组合进来的主窗口。"""
+        try:
+            self.window.deleteLater()
+        except RuntimeError:
+            pass
+        super().deleteLater()
+
+    def _handle_window_close(self) -> bool:
+        """拦截窗口关闭请求：若仍有后台线程在跑，先询问用户并等待安全收尾。"""
         if self._active_threads:
             reply = QMessageBox.question(
-                self,
+                self.window,
                 "任务进行中",
                 "当前有正在运行的扫描或传输任务，是否取消并退出？",
                 QMessageBox.Yes | QMessageBox.No,
                 QMessageBox.No,
             )
             if reply != QMessageBox.Yes:
-                event.ignore()
-                return
+                return False
             self._closing = True
             self._pending_refresh = False
             # 请求取消所有任务
@@ -123,14 +200,16 @@ class MainController(MainWindow):
             QApplication.processEvents()
             if any(not self._thread_finished(thread) for thread in list(self._active_threads)):
                 self._closing = False
-                event.ignore()
-                QMessageBox.warning(self, "等待任务结束", "后台任务仍在收尾清理，请稍候几秒后再关闭窗口。")
-                return
-            super().closeEvent(event)
-            return
+                QMessageBox.warning(
+                    self.window,
+                    "等待任务结束",
+                    "后台任务仍在收尾清理，请稍候几秒后再关闭窗口。",
+                )
+                return False
+            return True
         self._closing = True
         self._pending_refresh = False
-        super().closeEvent(event)
+        return True
 
     def on_paths_changed(self, source_path: str, target_path: str) -> None:
         """保留旧的控制器入口，实际路径变化处理交给常用/最近目录模块。"""
@@ -158,7 +237,7 @@ class MainController(MainWindow):
 
     def open_redundancy_scan(self) -> None:
         """打开冗余帧扫描工具；若在工具里移动了来源目录下的文件，回来后刷新对比。"""
-        dialog = RedundancyDialog(default_root=self.state.left_root_path or "", parent=self)
+        dialog = RedundancyDialog(default_root=self.state.left_root_path or "", parent=self.window)
         dialog.exec()
         scanned_root = normalize_path(dialog.scanned_root())
         if dialog.moved_anything and scanned_root and scanned_root == normalize_path(self.state.left_root_path):

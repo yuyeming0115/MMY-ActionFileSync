@@ -137,7 +137,7 @@ class TargetGuard:
                 folder.mkdir(parents=False, exist_ok=True)
             except OSError as exc:
                 self._log(f"新建目标文件夹失败: {suggestion}（{exc}）", "error")
-                QMessageBox.warning(host, "新建失败", f"无法新建目标文件夹：\n{suggestion}\n\n{exc}")
+                QMessageBox.warning(host.window, "新建失败", f"无法新建目标文件夹：\n{suggestion}\n\n{exc}")
                 return
             self._log(f"已新建目标文件夹: {suggestion}", "info")
         source = host.state.left_root_path

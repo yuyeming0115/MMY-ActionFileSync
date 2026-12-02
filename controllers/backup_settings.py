@@ -42,14 +42,14 @@ class BackupSettings:
         host = self._host
         target = (path or "").strip() or host.source_target_bar.backup_config()[1]
         if not target:
-            QMessageBox.information(host, "提示", "请先设置备份目录。")
+            QMessageBox.information(host.window, "提示", "请先设置备份目录。")
             return
         folder = Path(target)
         if folder.is_dir():
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
             return
         reply = QMessageBox.question(
-            host,
+            host.window,
             "备份目录尚未创建",
             f"备份目录当前不存在（首次执行有覆盖的传输时会自动创建）：\n{target}\n\n是否现在创建并打开？",
             QMessageBox.Yes | QMessageBox.No,
@@ -59,7 +59,7 @@ class BackupSettings:
             try:
                 folder.mkdir(parents=True, exist_ok=True)
             except OSError as exc:
-                QMessageBox.warning(host, "创建备份目录失败", f"无法创建备份目录：\n{target}\n\n{exc}")
+                QMessageBox.warning(host.window, "创建备份目录失败", f"无法创建备份目录：\n{target}\n\n{exc}")
                 return
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 

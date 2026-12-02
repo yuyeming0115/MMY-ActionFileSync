@@ -29,7 +29,7 @@ def main() -> int:
     app.setWindowIcon(QIcon(str(resolve_app_icon_path())))
 
     controller = MainController()
-    controller.show()
+    controller.window.show()
     return app.exec()
 
 
