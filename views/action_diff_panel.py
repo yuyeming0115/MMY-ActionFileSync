@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMenu,
     QPushButton,
+    QStackedWidget,
     QTreeView,
     QVBoxLayout,
     QWidget,
@@ -21,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from models.action_diff import ActionDiffItem, FileDiffItem
 from models.selection_store import ALL, PARTIAL, SelectionStore
+from views.action_matrix_view import ActionMatrixView
 from views.column_tools import install_header_menu, widen_to_fit
 from views.flow_layout import ButtonRowArea, FlowLayout
 
@@ -133,25 +135,45 @@ class ActionDiffPanel(QWidget):
         # 本次是否因「待更新为空」自动放宽到了「全部」过滤
         self._auto_relaxed = False
         self._ui_mode = False
+        # 用户手动指定的显示视图（None = 按数据结构自动选择，朝向/动作结构优先用矩阵）
+        self._user_view_mode: str | None = None
         self.filter_buttons: dict[str, QPushButton] = {}
+        self.view_mode_buttons: dict[str, QPushButton] = {}
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
 
         title_row = QHBoxLayout()
+        title_row.setSpacing(6)
         self.title_label = QLabel("动作差异清单")
         self.title_label.setProperty("sectionTitle", True)
+        self.view_mode_group = QButtonGroup(self)
+        self.view_mode_group.setExclusive(True)
+        for label, mode in [("矩阵", "matrix"), ("列表", "list")]:
+            mode_button = QPushButton(label)
+            mode_button.setCheckable(True)
+            mode_button.setProperty("viewModeTab", True)
+            mode_button.setProperty("viewMode", mode)
+            mode_button.setVisible(False)
+            self.view_mode_group.addButton(mode_button)
+            self.view_mode_buttons[mode] = mode_button
         self.visible_label = QLabel("尚未扫描")
         self.visible_label.setProperty("secondaryText", True)
         title_row.addWidget(self.title_label)
+        title_row.addWidget(self.view_mode_buttons["matrix"])
+        title_row.addWidget(self.view_mode_buttons["list"])
         title_row.addStretch(1)
         title_row.addWidget(self.visible_label)
 
         self.filter_group = QButtonGroup(self)
         self.filter_group.setExclusive(True)
-        filter_row = QHBoxLayout()
-        filter_row.setSpacing(3)
+        self.filter_bar = ButtonRowArea("状态筛选", max_lines=3, spacing=4, min_line_padding=6)
+        filter_flow = self.filter_bar.flow()
+        self.filter_hint_label = QLabel("只影响显示:")
+        self.filter_hint_label.setProperty("secondaryText", True)
+        self.filter_hint_label.setStyleSheet("font-size: 11px;")
+        filter_flow.addWidget(self.filter_hint_label)
         for label, value in [
             ("待更新", "transfer"),
             ("新增", "only_left"),
@@ -167,9 +189,10 @@ class ActionDiffPanel(QWidget):
         ]:
             button = QPushButton(label)
             button.setCheckable(True)
-            button.setProperty("segment", True)
+            button.setProperty("filterPill", True)
             button.setProperty("filterValue", value)
             button.setProperty("baseLabel", label)
+            button.setToolTip("只改变当前显示过滤，不会改动已勾选的传输范围")
             if value == "transfer":
                 button.setChecked(True)
             # 这两个按钮默认先藏起来，是否显示由 _sync_conflict_filter_visibility 按数据决定
@@ -177,8 +200,8 @@ class ActionDiffPanel(QWidget):
                 button.setVisible(False)
             self.filter_group.addButton(button)
             self.filter_buttons[value] = button
-            filter_row.addWidget(button)
-        filter_row.addStretch(1)
+            filter_flow.addWidget(button)
+        self.filter_bar.sync_height()
 
         search_row = QHBoxLayout()
         self.search_edit = QLineEdit()
@@ -234,13 +257,29 @@ class ActionDiffPanel(QWidget):
         # 按当前模式设置表头文字，并隐藏复制箭头列（见 _apply_headers）
         self._apply_headers()
 
-        layout.addLayout(title_row)
-        layout.addLayout(filter_row)
-        layout.addLayout(search_row)
-        layout.addWidget(self.direction_buttons_row)
-        layout.addWidget(self.action_buttons_row)
-        layout.addWidget(self.view, 1)
+        self.matrix_view = ActionMatrixView(self.selection, self)
+        self.list_page = QWidget()
+        list_layout = QVBoxLayout(self.list_page)
+        list_layout.setContentsMargins(0, 0, 0, 0)
+        list_layout.setSpacing(6)
+        list_layout.addWidget(self.direction_buttons_row)
+        list_layout.addWidget(self.action_buttons_row)
+        list_layout.addWidget(self.view, 1)
 
+        # 默认把树形列表页放到后面；遇到「朝向/动作」结构时自动切到动作×朝向矩阵页
+        self.content_stack = QStackedWidget()
+        self.content_stack.addWidget(self.matrix_view)
+        self.content_stack.addWidget(self.list_page)
+        self.content_stack.setCurrentWidget(self.list_page)
+
+        layout.addLayout(title_row)
+        layout.addWidget(self.filter_bar)
+        layout.addLayout(search_row)
+        layout.addWidget(self.content_stack, 1)
+
+        self.view_mode_group.buttonClicked.connect(self._on_view_mode_clicked)
+        self.matrix_view.action_selected.connect(self._on_matrix_action_selected)
+        self.matrix_view.selection_modified.connect(self._refresh_selection_ui)
         self.filter_group.buttonClicked.connect(self._on_filter_changed)
         self.search_edit.textChanged.connect(self._on_search_changed)
         self.select_visible_button.clicked.connect(self.select_visible)
@@ -260,9 +299,67 @@ class ActionDiffPanel(QWidget):
         """当前勾选的文件（副本，只读）。要修改请用 set_selected_paths 或 self.selection 的方法。"""
         return self.selection.paths
 
+    @property
+    def view_mode(self) -> str:
+        """当前展示模式：'matrix'（动作×朝向矩阵）或 'list'（树形列表）。"""
+        return "matrix" if self.content_stack.currentWidget() is self.matrix_view else "list"
+
+    def set_view_mode(self, mode: str) -> None:
+        """在兼容矩阵的数据集上手动切换 'matrix' 与 'list' 视图。"""
+        if mode not in {"matrix", "list"}:
+            return
+        self._user_view_mode = mode
+        self._sync_view_mode()
+        if self.view_mode == "matrix":
+            self.matrix_view.set_current_action(self._current_action_path)
+            self.matrix_view.sync_selection()
+
+    def _on_view_mode_clicked(self, button: QPushButton) -> None:
+        self.set_view_mode(str(button.property("viewMode") or "list"))
+
+    def _can_use_matrix(self, actions: list[ActionDiffItem]) -> bool:
+        """只有规范「朝向/动作」二级结构且无同名格冲突时才启用二维矩阵。"""
+        if self._ui_mode or not actions:
+            return False
+        seen_pairs: set[tuple[str, str]] = set()
+        for action in actions:
+            node = action.source_node or action.target_node
+            extra = getattr(node, "extra", None) or {}
+            if extra.get("layout") in {"atlas", "ui"}:
+                return False
+            direction = self._direction_of(action)
+            if not direction or direction.casefold() not in _DIRECTION_NAMES:
+                return False
+            pair = (action.action_name.casefold(), direction.casefold())
+            if pair in seen_pairs:
+                return False
+            seen_pairs.add(pair)
+        return True
+
+    def _sync_view_mode(self) -> None:
+        """根据数据形状和用户切换偏好同步矩阵/列表页、标题和右上角切换按钮。"""
+        eligible = self._can_use_matrix(self.actions)
+        if not eligible:
+            target_mode = "list"
+        elif self._user_view_mode in {"matrix", "list"}:
+            target_mode = self._user_view_mode
+        else:
+            target_mode = "matrix"
+        for mode_key, button in self.view_mode_buttons.items():
+            button.setVisible(eligible)
+            button.setChecked(mode_key == target_mode)
+        self.content_stack.setCurrentWidget(
+            self.matrix_view if target_mode == "matrix" else self.list_page
+        )
+        if self._ui_mode:
+            self.title_label.setText("UI 资源差异清单")
+        elif target_mode == "matrix":
+            self.title_label.setText("动作差异矩阵")
+        else:
+            self.title_label.setText("动作差异清单")
+
     def set_ui_mode(self, enabled: bool) -> None:
         self._ui_mode = enabled
-        self.title_label.setText("UI 资源差异清单" if enabled else "动作差异清单")
         self.search_edit.setPlaceholderText(
             "搜索文件名、来源路径或目标路径" if enabled else "搜索动作或相对路径"
         )
@@ -271,7 +368,9 @@ class ActionDiffPanel(QWidget):
             self._rebuild_direction_buttons()
             self._rebuild_action_buttons()
         self._sync_conflict_filter_visibility()
+        self._sync_view_mode()
         self._update_visible_label()
+        self.filter_bar.sync_height()
 
     def _sync_conflict_filter_visibility(self) -> None:
         """按需显示「冲突」「无法判断」这两个平时用不到的筛选按钮。"""
@@ -281,6 +380,7 @@ class ActionDiffPanel(QWidget):
         # 无法判断：只有出现这种状态的动作时才显示，平时不占位置
         has_unknown = any(action.status == "unknown" for action in self.actions)
         self._set_filter_button_visible("unknown", has_unknown)
+        self.filter_bar.sync_height()
 
     def _set_filter_button_visible(self, value: str, visible: bool) -> None:
         """显示或隐藏某个筛选按钮。
@@ -318,6 +418,14 @@ class ActionDiffPanel(QWidget):
         self._apply_headers()
         # 文字放不下的列自动加宽（用户已经拖宽的列不会被缩回去）
         self._fit_text_columns()
+        self._sync_view_mode()
+        self.matrix_view.populate(
+            actions,
+            direction_of=self._direction_of,
+            status_filter=self.proxy.status_filter,
+            search_text=self.proxy.search_text,
+            current_action_path=self._current_action_path,
+        )
         self._update_visible_label()
         self._restore_current(previous_path)
         self._rebuild_direction_buttons()
@@ -329,10 +437,13 @@ class ActionDiffPanel(QWidget):
         self.selection.set_eligible(set())  # 清单清空了，勾选也一起清空
         self._current_action_path = ""
         self._auto_relaxed = False
+        self._user_view_mode = None
         self.model.removeRows(0, self.model.rowCount())
         self.search_edit.clear()
         self.visible_label.setText("尚未扫描")
         self._apply_headers()
+        self.matrix_view.reset()
+        self._sync_view_mode()
         self._rebuild_direction_buttons()
         self._rebuild_action_buttons()
         self._emit_selection()
@@ -392,8 +503,9 @@ class ActionDiffPanel(QWidget):
         self._refresh_selection_ui()
 
     def _refresh_selection_ui(self) -> None:
-        """勾选变了以后：刷新复选框、朝向/动作快捷按钮，并通知控制器更新底部摘要。"""
+        """勾选变了以后：刷新复选框、矩阵、朝向/动作快捷按钮，并通知控制器更新底部摘要。"""
         self._sync_all_checks()
+        self.matrix_view.sync_selection()
         self._sync_direction_buttons()
         self._sync_action_buttons()
         self._emit_selection()
@@ -448,15 +560,17 @@ class ActionDiffPanel(QWidget):
             self.jump_filter_relaxed.emit(relative_path)
         self.view.scrollTo(proxy_index, QAbstractItemView.EnsureVisible)
         self.view.setCurrentIndex(proxy_index)
+        self.matrix_view.set_current_action(self.actions[row].relative_path, scroll=True)
         return True
 
     def _apply_status_filter(self, value: str) -> None:
-        """以编程方式切换状态过滤，并同步过滤按钮的选中态。"""
+        """以编程方式切换状态过滤，并同步过滤按钮的选中态与矩阵显示。"""
         self._auto_relaxed = False
         button = self.filter_buttons.get(value)
         if button is not None:
             button.setChecked(True)
         self.proxy.set_status_filter(value)
+        self.matrix_view.set_filter(self.proxy.status_filter, self.proxy.search_text)
         self._update_visible_label()
 
     @staticmethod
@@ -646,6 +760,9 @@ class ActionDiffPanel(QWidget):
 
     def set_controls_enabled(self, enabled: bool) -> None:
         self.view.setEnabled(enabled)
+        self.matrix_view.set_controls_enabled(enabled)
+        for button in self.view_mode_buttons.values():
+            button.setEnabled(enabled)
         self.search_edit.setEnabled(enabled)
         for button in self.filter_group.buttons():
             button.setEnabled(enabled)
@@ -665,6 +782,9 @@ class ActionDiffPanel(QWidget):
         self.set_selected_paths(self._transferable_paths(self.actions))
 
     def toggle_highlighted(self) -> None:
+        if self.view_mode == "matrix":
+            self.matrix_view.toggle_current_selection()
+            return
         paths = self._highlighted_transfer_paths()
         if not paths:
             return
@@ -962,6 +1082,7 @@ class ActionDiffPanel(QWidget):
 
     def _on_search_changed(self, text: str) -> None:
         self.proxy.set_search_text(text)
+        self.matrix_view.set_filter(self.proxy.status_filter, self.proxy.search_text)
         self._update_visible_label()
 
     def _update_visible_label(self) -> None:
@@ -987,6 +1108,7 @@ class ActionDiffPanel(QWidget):
         for value, button in self.filter_buttons.items():
             button.setText(f"{button.property('baseLabel')} {counts[value]}")
         self._sync_conflict_filter_visibility()
+        self.filter_bar.sync_height()
 
     def _show_context_menu(self, pos) -> None:
         proxy_index = self.view.indexAt(pos)
@@ -1044,6 +1166,30 @@ class ActionDiffPanel(QWidget):
         # 勾选通过：复选框点击（第 0 列）、空格快捷键、方向/动作快捷按钮。
         pass
 
+    def _on_matrix_action_selected(self, relative_path: str) -> None:
+        """矩阵点击切换预览：同步列表当前行位置但不重复发出 action_selected。"""
+        if relative_path.casefold() == self._current_action_path.casefold():
+            return
+        self._current_action_path = relative_path
+        row = next(
+            (
+                index
+                for index, action in enumerate(self.actions)
+                if action.relative_path.casefold() == relative_path.casefold()
+            ),
+            None,
+        )
+        if row is not None:
+            mapped = self.proxy.mapFromSource(self.model.index(row, 0))
+            if mapped.isValid():
+                selection = self.view.selectionModel()
+                selection.blockSignals(True)
+                try:
+                    self.view.setCurrentIndex(mapped)
+                finally:
+                    selection.blockSignals(False)
+        self.action_selected.emit(relative_path)
+
     def _emit_action(self, proxy_index) -> None:
         if not proxy_index.isValid():
             return
@@ -1053,6 +1199,7 @@ class ActionDiffPanel(QWidget):
         action = source_index.data(ROLE_OBJECT)
         if isinstance(action, ActionDiffItem):
             self._current_action_path = action.relative_path
+            self.matrix_view.set_current_action(action.relative_path)
             self.action_selected.emit(action.relative_path)
 
     def _emit_selection(self) -> None:

@@ -774,6 +774,8 @@ class UiWorkflowTests(unittest.TestCase):
                 self._make_direction_action("NW", "idle", "only_right"),
             ]
         )
+        # 朝向/动作结构默认展示二维矩阵，这里手动切回列表来测试树形列表的表头拖动
+        panel.set_view_mode("list")
         panel.filter_buttons["all"].click()
         panel.resize(640, 420)
         panel.show()
@@ -1043,6 +1045,238 @@ class UiWorkflowTests(unittest.TestCase):
         self.assertFalse(action_buttons[0].isChecked())
         self.assertEqual(panel.selected_paths, set())
         self._dispose(panel)
+
+    def test_matrix_auto_activates_for_directions_and_falls_back_otherwise(self) -> None:
+        """3-1：朝向/动作结构默认进入二维矩阵并标明「只影响显示」；非朝向目录和 UI 模式退回列表。"""
+        panel = ActionDiffPanel()
+        panel.show()
+        panel.populate(
+            [
+                self._make_direction_action("SE", "attack", "different"),
+                self._make_direction_action("NW", "idle", "only_left"),
+                self._make_direction_action("E", "run", "different"),
+            ]
+        )
+        self.app.processEvents()
+        self.assertEqual(panel.view_mode, "matrix")
+        self.assertTrue(panel.view_mode_buttons["matrix"].isVisibleTo(panel))
+        self.assertTrue(panel.view_mode_buttons["list"].isVisibleTo(panel))
+        self.assertIn("只影响显示", panel.filter_hint_label.text())
+        self.assertEqual(panel.title_label.text(), "动作差异矩阵")
+        self.assertEqual(panel.matrix_view.row_names(), ["attack", "idle", "run"])
+        self.assertEqual(panel.matrix_view.column_directions(), ["E", "NW", "SE"])
+
+        # UI 资源模式自动退回列表并隐藏矩阵切换按钮
+        panel.set_ui_mode(True)
+        self.assertEqual(panel.view_mode, "list")
+        self.assertFalse(panel.view_mode_buttons["matrix"].isVisibleTo(panel))
+        panel.set_ui_mode(False)
+        self.assertEqual(panel.view_mode, "matrix")
+
+        # 非朝向目录（player）自动退回列表
+        panel.populate([self._make_direction_action("player", "idle", "different")])
+        self.assertEqual(panel.view_mode, "list")
+        self.assertFalse(panel.view_mode_buttons["matrix"].isVisibleTo(panel))
+        self._dispose(panel)
+
+    def test_matrix_cell_click_switches_preview_without_changing_selection(self) -> None:
+        """3-1：点矩阵格子主体只切换预览，点复选框才改动传输勾选。"""
+        panel = ActionDiffPanel()
+        panel.show()
+        panel.populate(
+            [
+                self._make_direction_action("SE", "attack", "different"),
+                self._make_direction_action("NW", "idle", "different"),
+            ]
+        )
+        self.app.processEvents()
+        received: list[str] = []
+        panel.action_selected.connect(received.append)
+
+        idle_cell = panel.matrix_view.cell_widget("idle", "NW")
+        attack_cell = panel.matrix_view.cell_widget("attack", "SE")
+        self.assertIsNotNone(idle_cell)
+        self.assertIsNotNone(attack_cell)
+        assert idle_cell is not None and attack_cell is not None
+
+        QTest.mouseClick(idle_cell, Qt.LeftButton)
+        self.assertEqual(received, ["NW/idle"])
+        self.assertTrue(idle_cell._is_current)
+        self.assertFalse(attack_cell._is_current)
+        self.assertEqual(panel.selected_paths, set())
+
+        # 只勾复选框，才会把 NW/idle 放进待传仓库
+        idle_cell.checkbox.click()
+        self.assertEqual(panel.selected_paths, {"NW/idle/idle_001.png"})
+        self.assertTrue(idle_cell.checkbox.isChecked())
+        self._dispose(panel)
+
+    def test_matrix_headers_toggle_rows_columns_with_tristate(self) -> None:
+        """3-1：行头（按动作）和列头（按朝向）联动三态勾选，缺朝向格画成虚线空格。"""
+        from models.selection_store import ALL, NONE, PARTIAL
+
+        panel = ActionDiffPanel()
+        panel.populate(
+            [
+                self._make_direction_action("SE", "attack", "different"),
+                self._make_direction_action("NW", "attack", "only_left"),
+                self._make_direction_action("SE", "idle", "different"),
+                self._make_direction_action("E", "idle", "same"),
+            ]
+        )
+        panel.filter_buttons["all"].click()
+
+        missing_cell = panel.matrix_view.cell_widget("idle", "NW")
+        self.assertIsNotNone(missing_cell)
+        assert missing_cell is not None
+        self.assertIsNone(missing_cell.action_item)
+        self.assertEqual(missing_cell.badge_label.text(), "—")
+
+        # 整行勾选 attack（SE + NW）
+        panel.matrix_view.toggle_row("attack")
+        self.assertEqual(
+            panel.selected_paths,
+            {"SE/attack/attack_001.png", "NW/attack/attack_001.png"},
+        )
+        self.assertEqual(panel.matrix_view.row_check_state("attack"), ALL)
+        self.assertEqual(panel.matrix_view.column_check_state("SE"), PARTIAL)
+
+        # 点 SE 列头：先补全 SE 下未勾选的 SE/idle，再点一次取消全部 SE/*
+        panel.matrix_view.toggle_column("SE")
+        self.assertEqual(
+            panel.selected_paths,
+            {"SE/attack/attack_001.png", "NW/attack/attack_001.png", "SE/idle/idle_001.png"},
+        )
+        self.assertEqual(panel.matrix_view.column_check_state("SE"), ALL)
+
+        panel.matrix_view.toggle_column("SE")
+        self.assertEqual(panel.selected_paths, {"NW/attack/attack_001.png"})
+        self.assertEqual(panel.matrix_view.column_check_state("SE"), NONE)
+        self.assertEqual(panel.matrix_view.row_check_state("attack"), PARTIAL)
+        self._dispose(panel)
+
+    def test_matrix_double_click_opens_drawer_and_partial_file_uncheck(self) -> None:
+        """3-1：双击格子就地展开文件明细抽屉，取消 1 帧后格子与行头变为半选。"""
+        from models.selection_store import PARTIAL
+
+        diffs = [
+            FileDiffItem("SE/attack/a_001.png", "a_001.png", "different", "src1", "dst1", 100),
+            FileDiffItem("SE/attack/a_002.png", "a_002.png", "only_left", "src2", None, 200),
+        ]
+        action = ActionDiffItem("SE/attack", "attack", "SE/attack", "different", None, None, diffs)
+        panel = ActionDiffPanel()
+        panel.show()
+        panel.populate([action])
+        self.app.processEvents()
+
+        cell = panel.matrix_view.cell_widget("attack", "SE")
+        self.assertIsNotNone(cell)
+        assert cell is not None
+        cell.checkbox.click()
+        self.assertEqual(len(panel.selected_paths), 2)
+
+        QTest.mouseDClick(cell, Qt.LeftButton)
+        self.app.processEvents()
+        drawer = panel.matrix_view.file_drawer
+        self.assertTrue(drawer.isVisibleTo(panel))
+        self.assertEqual(drawer.tree.topLevelItemCount(), 2)
+
+        # 在明细抽屉里取消第 2 个文件
+        drawer.tree.topLevelItem(1).setCheckState(0, Qt.Unchecked)
+        self.assertEqual(panel.selected_paths, {"SE/attack/a_001.png"})
+        self.assertEqual(cell.checkbox.checkState(), Qt.PartiallyChecked)
+        self.assertEqual(panel.matrix_view.row_check_state("attack"), PARTIAL)
+        self._dispose(panel)
+
+    def test_matrix_filters_preserve_selection_and_jump_highlights_cell(self) -> None:
+        """3-1：胶囊筛选与搜索只影响矩阵显示、不改动勾选；罗盘跳转自动放宽筛选并高亮格子。"""
+        panel = ActionDiffPanel()
+        panel.populate(
+            [
+                self._make_direction_action("NW", "attack", "different"),
+                self._make_direction_action("SE", "idle", "only_left"),
+                self._make_direction_action("E", "idle", "same"),
+            ]
+        )
+        panel.matrix_view.toggle_row("attack")
+        saved_selection = set(panel.selected_paths)
+        self.assertEqual(saved_selection, {"NW/attack/attack_001.png"})
+
+        # 按关键词与「仅新增」筛选显示：attack 被过滤掉，但勾选必须丝毫不变
+        panel.search_edit.setText("idle")
+        self.assertEqual(panel.matrix_view.row_names(), ["idle"])
+        self.assertEqual(panel.matrix_view.visible_action_count(), 1)
+        self.assertEqual(panel.selected_paths, saved_selection)
+
+        panel.filter_buttons["only_left"].click()
+        self.assertEqual(panel.matrix_view.visible_action_count(), 1)
+        self.assertEqual(panel.selected_paths, saved_selection)
+
+        # 跳转到被状态筛选隐藏的「已一致」E/idle：自动放宽状态过滤为「全部」并高亮格子
+        self.assertTrue(panel.jump_to_action("E/idle"))
+        self.assertEqual(panel.proxy.status_filter, "all")
+        e_idle_cell = panel.matrix_view.cell_widget("idle", "E")
+        self.assertIsNotNone(e_idle_cell)
+        assert e_idle_cell is not None
+        self.assertTrue(e_idle_cell._is_current)
+
+        # 再跳转到被搜索词 "idle" 隐藏的 NW/attack：自动清空搜索词并高亮该格子
+        self.assertTrue(panel.jump_to_action("NW/attack"))
+        self.assertEqual(panel.search_edit.text(), "")
+        nw_attack_cell = panel.matrix_view.cell_widget("attack", "NW")
+        self.assertIsNotNone(nw_attack_cell)
+        assert nw_attack_cell is not None
+        self.assertTrue(nw_attack_cell._is_current)
+        self._dispose(panel)
+
+    def test_matrix_view_switch_preserves_state_and_no_button_clipping_at_minimum_size(self) -> None:
+        """3-1：最小窗口尺寸下矩阵视图与胶囊筛选无文字裁切，矩阵/列表切换保持选中和当前动作。"""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            src = root / "src"
+            dst = root / "dst"
+            for d, a in [("E", "run"), ("N", "idle"), ("NW", "block"), ("S", "hurt"), ("SE", "attack")]:
+                (src / d / a).mkdir(parents=True)
+                (dst / d / a).mkdir(parents=True)
+                Image.new("RGB", (8, 8), "red").save(src / d / a / f"{a}_001.png")
+                Image.new("RGB", (8, 8), "blue").save(dst / d / a / f"{a}_001.png")
+
+            controller = MainController()
+            controller.resize(controller.minimumSize())
+            controller.window.show()
+            controller.on_paths_changed(str(src), str(dst))
+            self._wait_until(lambda: not controller._scan_in_progress, timeout=10.0)
+            self.app.processEvents()
+
+            panel = controller.action_diff_panel
+            self.assertEqual(panel.view_mode, "matrix")
+            clipped: list[str] = []
+            for button in controller.findChildren(QAbstractButton):
+                if not button.isVisible() or not button.text():
+                    continue
+                hint = button.sizeHint()
+                if button.width() + 1 < hint.width() or button.height() + 1 < hint.height():
+                    clipped.append(
+                        f"{button.text()}({button.width()}×{button.height()} < {hint.width()}×{hint.height()})"
+                    )
+            self.assertFalse(clipped, f"矩阵模式下 1280×720 存在按钮文字裁切: {clipped}")
+
+            # 勾选 SE/attack 并切到列表、再切回矩阵：勾选和当前预览动作不变
+            panel.matrix_view.toggle_column("SE")
+            self.assertEqual(controller.state.selected_file_paths, {"SE/attack/attack_001.png"})
+            current_before = controller.state.selected_relative_path
+            panel.view_mode_buttons["list"].click()
+            self.assertEqual(panel.view_mode, "list")
+            self.assertEqual(controller.state.selected_file_paths, {"SE/attack/attack_001.png"})
+            self.assertEqual(controller.state.selected_relative_path, current_before)
+
+            panel.view_mode_buttons["matrix"].click()
+            self.assertEqual(panel.view_mode, "matrix")
+            self.assertEqual(controller.state.selected_file_paths, {"SE/attack/attack_001.png"})
+            self._wait_threads_released(controller)
+            controller.settings.clear()
+            controller.settings.sync()
+            self._dispose(controller)
 
     def test_compass_toggle_persists_across_restart(self) -> None:
         settings = create_app_settings()

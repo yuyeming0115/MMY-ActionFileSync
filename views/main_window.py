@@ -178,6 +178,44 @@ class MainWindow(QMainWindow):
             }
             QPushButton[segment="true"] { background: transparent; border-color: transparent; padding: 3px 8px; }
             QPushButton[segment="true"]:checked { background: rgba(212,175,55,0.15); color: #D4AF37; border-color: #D4AF37; }
+            QPushButton[filterPill="true"] {
+                background: transparent;
+                border: 1px solid #3A3F46;
+                border-radius: 11px;
+                padding: 2px 9px;
+                min-height: 22px;
+                font-size: 12px;
+                color: #96A1AD;
+            }
+            QPushButton[filterPill="true"]:hover {
+                border-color: #5b9bd5;
+                color: #E8E4D9;
+            }
+            QPushButton[filterPill="true"]:checked {
+                background: rgba(91, 155, 213, 0.18);
+                border-color: #5b9bd5;
+                color: #82b8e8;
+                font-weight: 600;
+            }
+            QPushButton[viewModeTab="true"] {
+                background: #23262a;
+                border: 1px solid #3A3F46;
+                border-radius: 5px;
+                padding: 2px 10px;
+                min-height: 22px;
+                font-size: 12px;
+                color: #96A1AD;
+            }
+            QPushButton[viewModeTab="true"]:hover {
+                border-color: #5b9bd5;
+                color: #E8E4D9;
+            }
+            QPushButton[viewModeTab="true"]:checked {
+                background: rgba(91, 155, 213, 0.22);
+                border-color: #5b9bd5;
+                color: #E8E4D9;
+                font-weight: 600;
+            }
             QPushButton[actionButton="true"] { background: #2A2E33; border: 1px solid #3A3F46; border-radius: 6px; padding: 4px 12px; }
             QPushButton[actionButton="true"]:hover { border-color: #D4AF37; }
             QPushButton[actionButton="true"]:checked { background: rgba(212,175,55,0.22); color: #D4AF37; border-color: #D4AF37; font-weight: 600; }
