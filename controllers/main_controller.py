@@ -20,6 +20,7 @@ from controllers.scan_coordinator import ScanCoordinator
 from controllers.target_guard import TargetGuard
 from controllers.transfer_coordinator import TransferCoordinator
 from utils.path_matcher import normalize_path
+from utils.workspace_presets import WorkspacePreset
 from views.main_window import MainWindow
 from views.redundancy_dialog import RedundancyDialog
 
@@ -49,6 +50,7 @@ class MainController(QObject):
         self._scan_cancel_token: CancellationToken | None = None
         self._transfer_cancel_token: CancellationToken | None = None
         self._pinned_targets: list[str] = []
+        self._workspace_presets: list[WorkspacePreset] = []
         self._backup_aborted = False
         self._backup_aborted_reason = ""
         self._closing = False
@@ -81,6 +83,9 @@ class MainController(QObject):
         self.source_target_bar.open_backup_dir_requested.connect(self.backup_settings.open_dir)
         self.source_target_bar.reset_backup_dir_requested.connect(self.backup_settings.reset_dir)
         self.source_target_bar.sync_options_changed.connect(self.scan_coordinator.on_sync_options_changed)
+        self.source_target_bar.workspace_preset_selected.connect(self.path_presets.apply_workspace_preset)
+        self.source_target_bar.save_workspace_preset_requested.connect(self.path_presets.prompt_save_workspace_preset)
+        self.source_target_bar.delete_workspace_preset_requested.connect(self.path_presets.delete_workspace_preset)
         self.action_diff_panel.action_selected.connect(self.scan_coordinator.on_action_selected)
         self.action_diff_panel.selection_changed.connect(self.scan_coordinator.on_selection_changed)
         self.action_diff_panel.jump_filter_relaxed.connect(self.scan_coordinator._on_jump_filter_relaxed)
@@ -88,6 +93,7 @@ class MainController(QObject):
         self.transfer_panel.transfer_requested.connect(self.show_transfer_preview)
         self.transfer_panel.cancel_requested.connect(self.transfer_coordinator.cancel_transfer)
         self.transfer_panel.clear_selection_requested.connect(self.action_diff_panel.clear_selection)
+        self.transfer_panel.backup_settings_requested.connect(self.backup_settings.open_settings_dialog)
         self.preview_panel.path_dropped.connect(self.path_presets._on_preview_path_dropped)
         self.preview_panel.direction_clicked.connect(self.scan_coordinator._on_compass_direction_clicked)
         self.source_target_bar.target_field.warning_link_clicked.connect(self.target_guard.apply_suggestion)

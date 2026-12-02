@@ -116,7 +116,13 @@ class BackupUiWorkflowTests(unittest.TestCase):
         self.app.processEvents()
 
         self.assertLessEqual(abs(bar.source_field.width() - bar.target_field.width()), 1)
-        self.assertLessEqual(abs(bar.backup_bar.width() - bar.source_field.width()), 1)
+        # Stage 3-3：备份配置从顶部挪进备份设置弹窗，底部显示可点击的状态按钮
+        self.assertFalse(bar.backup_bar.isVisibleTo(controller.window))
+        self.assertTrue(controller.transfer_panel.backup_status_button.isVisible())
+        self.assertEqual(controller.transfer_panel.backup_status_button.text(), "● 备份:开")
+
+        bar.backup_dialog.show()
+        self.app.processEvents()
         self.assertEqual(bar.backup_bar.browse_button.iconSize(), QSize(14, 14))
         self.assertLessEqual(
             abs(bar.backup_bar.browse_button.height() - bar.backup_bar.path_edit.height()),
@@ -131,10 +137,12 @@ class BackupUiWorkflowTests(unittest.TestCase):
         checked_img = bar.backup_bar.enabled_checkbox.grab().toImage()
         bar.backup_bar.enabled_checkbox.setChecked(False)
         self.app.processEvents()
+        self.assertEqual(controller.transfer_panel.backup_status_button.text(), "○ 备份:关")
         unchecked_img = bar.backup_bar.enabled_checkbox.grab().toImage()
         self.assertNotEqual(checked_img.constBits().tobytes(), unchecked_img.constBits().tobytes())
         bar.backup_bar.enabled_checkbox.setChecked(True)
         self.app.processEvents()
+        bar.backup_dialog.close()
 
         clipped: list[str] = []
         for button in controller.findChildren(QAbstractButton):

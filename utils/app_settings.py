@@ -24,6 +24,7 @@ from models.sync_options import SYNC_MODE_AUTO, SYNC_MODE_UI, UI_MATCH_FILENAME,
 from utils.app_info import create_app_settings
 from utils.path_matcher import normalize_path
 from utils.pinned_paths import load_pinned_paths, serialize_pinned_paths
+from utils.workspace_presets import WorkspacePreset, load_workspace_presets, serialize_workspace_presets
 
 # ---------------- 键名（只在这里写一次） ----------------
 KEY_WINDOW_GEOMETRY = "window/geometry"          # 窗口位置和大小
@@ -35,6 +36,7 @@ KEY_LAST_SOURCE = "paths/source"                 # 上次的来源目录
 KEY_LAST_TARGET = "paths/target"                 # 上次的目标目录
 KEY_TARGET_ROOT = "paths/target_root"            # 目标根目录（自动匹配同名文件夹时用）
 KEY_PINNED_TARGETS = "paths/pinned_target_json"  # 右侧常用目录（JSON 文本）
+KEY_WORKSPACE_PRESETS = "paths/workspace_presets_json"  # 完整工作预设（来源+目标+模式，JSON）
 KEY_SYNC_MODE = "sync/mode"                      # 动作/图集 或 UI 资源 模式
 KEY_UI_MATCH_STRATEGY = "sync/uiMatchStrategy"   # UI 资源：按相对路径还是按文件名匹配
 KEY_UI_OVERWRITE_ONLY = "sync/uiOverwriteOnly"   # UI 资源：只覆盖已有文件
@@ -175,6 +177,14 @@ class AppSettings:
     def save_pinned_targets(self, paths: Sequence[str]) -> None:
         # 存成 JSON 文本，避免 QSettings 把空列表、单元素列表读回来变成别的类型
         self._qs.setValue(KEY_PINNED_TARGETS, serialize_pinned_paths(paths))
+        self._qs.sync()
+
+    def workspace_presets(self) -> list[WorkspacePreset]:
+        """工作预设（来源 + 目标 + 模式一体）。"""
+        return load_workspace_presets(self._qs.value(KEY_WORKSPACE_PRESETS, None))
+
+    def save_workspace_presets(self, presets: Sequence[WorkspacePreset]) -> None:
+        self._qs.setValue(KEY_WORKSPACE_PRESETS, serialize_workspace_presets(presets))
         self._qs.sync()
 
     # ================= 同步模式 =================

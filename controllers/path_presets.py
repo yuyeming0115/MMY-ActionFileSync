@@ -15,15 +15,21 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtWidgets import QFileDialog, QMessageBox
+from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 
-from models.sync_options import SYNC_MODE_UI
+from models.sync_options import SYNC_MODE_UI, SyncOptions
 from utils.path_matcher import normalize_path
 from utils.pinned_paths import (
     add_pinned_path,
     contains_pinned_path,
     move_pinned_path,
     remove_pinned_path,
+)
+from utils.workspace_presets import (
+    WorkspacePreset,
+    default_preset_name,
+    remove_workspace_preset,
+    upsert_workspace_preset,
 )
 
 if TYPE_CHECKING:
@@ -196,8 +202,81 @@ class PathPresets:
     def _save_pinned_targets(self) -> None:
         self._host.settings.save_pinned_targets(self._host._pinned_targets)
 
+    def save_workspace_preset(self, name: str) -> bool:
+        """把当前「来源 + 目标 + 同步模式」保存为一个具名工作预设。"""
+        host = self._host
+        clean_name = (name or "").strip()
+        source = host.state.left_root_path or host.source_target_bar.source_field.path().strip()
+        target = host.state.right_root_path or host.source_target_bar.target_field.path().strip()
+        if not clean_name or (not source and not target):
+            return False
+        preset = WorkspacePreset(
+            name=clean_name,
+            source_path=source,
+            target_path=target,
+            mode=host.state.sync_options.mode,
+        )
+        host._workspace_presets = upsert_workspace_preset(host._workspace_presets, preset)
+        host.settings.save_workspace_presets(host._workspace_presets)
+        host.source_target_bar.set_workspace_presets(host._workspace_presets)
+        host.transfer_panel.append_log(f"已保存工作预设: {clean_name}", "info")
+        return True
+
+    def prompt_save_workspace_preset(self) -> None:
+        """弹出输入框让用户输入预设名并保存当前工作环境。"""
+        host = self._host
+        source = host.state.left_root_path or host.source_target_bar.source_field.path().strip()
+        target = host.state.right_root_path or host.source_target_bar.target_field.path().strip()
+        if not source and not target:
+            QMessageBox.information(host.window, "提示", "请先选择来源或目标目录，再保存工作预设。")
+            return
+        suggested = default_preset_name(source, target, host.state.sync_options.mode)
+        name, ok = QInputDialog.getText(
+            host.window,
+            "保存工作预设",
+            "预设名称（将记住当前来源、目标与同步模式）：",
+            text=suggested,
+        )
+        if ok and name.strip():
+            self.save_workspace_preset(name.strip())
+
+    def delete_workspace_preset(self, name: str) -> None:
+        """按名称删除工作预设并刷新菜单。"""
+        host = self._host
+        updated, changed = remove_workspace_preset(host._workspace_presets, name)
+        if not changed:
+            return
+        host._workspace_presets = updated
+        host.settings.save_workspace_presets(host._workspace_presets)
+        host.source_target_bar.set_workspace_presets(host._workspace_presets)
+        host.transfer_panel.append_log(f"已删除工作预设: {name}", "info")
+
+    def apply_workspace_preset(self, preset: WorkspacePreset) -> None:
+        """一键应用工作预设：先切模式再切路径，只触发一次对比扫描。"""
+        host = self._host
+        if host._scan_in_progress or host._transfer_in_progress:
+            return
+        if host.state.sync_options.mode != preset.mode:
+            current = host.state.sync_options
+            new_options = SyncOptions(
+                mode=preset.mode,
+                ui_match_strategy=current.ui_match_strategy,
+                ui_overwrite_only=current.ui_overwrite_only,
+                ui_include_non_images=current.ui_include_non_images,
+            )
+            host.state.sync_options = new_options
+            host._save_sync_options(new_options)
+            host.source_target_bar.set_sync_options(new_options)
+            is_ui = new_options.mode == SYNC_MODE_UI
+            host.action_diff_panel.set_ui_mode(is_ui)
+            host.preview_panel.set_ui_mode(is_ui)
+            host.transfer_panel.set_ui_mode(is_ui)
+        host.source_target_bar.set_paths(preset.source_path, preset.target_path)
+        host.transfer_panel.append_log(f"已切换工作预设: {preset.name}", "info")
+        self.on_paths_changed(preset.source_path, preset.target_path)
+
     def restore_initial_state(self) -> None:
-        """启动时恢复上次目录、最近菜单、常用目录、备份设置和同步模式。"""
+        """启动时恢复上次目录、最近菜单、常用目录、工作预设、备份设置和同步模式。"""
         host = self._host
         source, target = host.settings.last_paths()
         host.state.left_root_path = source
@@ -207,9 +286,11 @@ class PathPresets:
         self._refresh_recent_menus()
         host._pinned_targets = host.settings.pinned_targets()
         host.source_target_bar.set_pinned_targets(host._pinned_targets)
+        host._workspace_presets = host.settings.workspace_presets()
+        host.source_target_bar.set_workspace_presets(host._workspace_presets)
         host.backup_settings.restore()
         host._restore_sync_options()
         # 启动时恢复了上次的目录，也要检查一次是否同名
         host.target_guard.update_warning()
         if source and target:
-            host.source_target_bar.set_scan_status("已恢复上次目录，点击“刷新对比”开始扫描", "idle")
+            host.source_target_bar.set_scan_status("已恢复上次目录，点击“刷新”开始扫描", "idle")

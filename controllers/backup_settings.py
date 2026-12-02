@@ -26,16 +26,22 @@ class BackupSettings:
         self._host = host
 
     def restore(self) -> None:
-        """从设置读取传输前备份配置；首次使用时填默认备份目录。"""
+        """从设置读取传输前备份配置；首次使用时填默认备份目录，并同步底部状态按钮。"""
         host = self._host
         # 从没设置过备份目录时，用当前系统的默认备份目录
         enabled, backup_dir = host.settings.backup_config(default_dir=default_backup_dir())
         host.source_target_bar.set_backup_config(enabled, backup_dir)
+        host.transfer_panel.set_backup_status(enabled, backup_dir)
 
     def on_changed(self, enabled: bool, backup_dir: str, *, sync_settings: bool = True) -> None:
-        """保存备份开关和路径；正在打字时先缓存在内存，失焦后再写盘。"""
+        """保存备份开关和路径；正在打字时先缓存在内存，失焦后再写盘，并同步底部状态按钮。"""
         # sync_settings=False：用户正在输入框里打字，先记在内存里，打完再写盘
         self._host.settings.save_backup_config(enabled, backup_dir, sync=sync_settings)
+        self._host.transfer_panel.set_backup_status(enabled, backup_dir)
+
+    def open_settings_dialog(self) -> None:
+        """打开覆盖前备份设置弹窗。"""
+        self._host.source_target_bar.open_backup_dialog()
 
     def open_dir(self, path: str) -> None:
         """在文件管理器中打开备份目录；目录尚未创建时询问是否先创建。"""

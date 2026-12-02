@@ -1409,6 +1409,125 @@ class UiWorkflowTests(unittest.TestCase):
         settings.clear()
         settings.sync()
 
+    def test_top_bar_is_compact_single_row_and_backup_status_lives_in_bottom_bar(self) -> None:
+        """3-3：顶部压成紧凑一行，备份开关指示挪到底部且与备份弹窗实时联动。"""
+        settings = create_app_settings()
+        settings.clear()
+        settings.sync()
+
+        controller = MainController()
+        controller.resize(1440, 900)
+        controller.window.show()
+        self.app.processEvents()
+
+        bar = controller.source_target_bar
+        self.assertLessEqual(bar.height(), 90)
+        self.assertLessEqual(abs(bar.source_field.width() - bar.target_field.width()), 1)
+        self.assertTrue(bar.presets_button.isVisible())
+        self.assertFalse(bar.backup_bar.isVisibleTo(controller.window))
+        self.assertFalse(bar.pinned_target_bar.isVisibleTo(controller.window))
+
+        backup_btn = controller.transfer_panel.backup_status_button
+        self.assertTrue(backup_btn.isVisible())
+        self.assertEqual(backup_btn.text(), "● 备份:开")
+
+        # 通过弹窗关闭备份开关时，底部按钮状态与文案同步变成「○ 备份:关」
+        bar.backup_bar.enabled_checkbox.setChecked(False)
+        self.app.processEvents()
+        self.assertEqual(backup_btn.text(), "○ 备份:关")
+        self.assertFalse(backup_btn.property("backupEnabled"))
+        self._dispose(controller)
+        settings.clear()
+        settings.sync()
+
+    def test_workspace_preset_saves_restores_and_switches_paths_and_mode(self) -> None:
+        """3-3：工作预设保存「来源 + 目标 + 模式」并在重启后一键完整切回。"""
+        from models.sync_options import SYNC_MODE_AUTO, SYNC_MODE_UI
+
+        settings = create_app_settings()
+        settings.clear()
+        settings.sync()
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            src_action = root / "src_action"
+            dst_action = root / "dst_action"
+            src_ui = root / "src_ui"
+            dst_ui = root / "dst_ui"
+            (src_action / "SE" / "idle").mkdir(parents=True)
+            (dst_action / "SE" / "idle").mkdir(parents=True)
+            Image.new("RGB", (8, 8), "red").save(src_action / "SE" / "idle" / "idle_001.png")
+            Image.new("RGB", (8, 8), "blue").save(dst_action / "SE" / "idle" / "idle_001.png")
+            src_ui.mkdir(parents=True)
+            dst_ui.mkdir(parents=True)
+            Image.new("RGBA", (16, 16), "green").save(src_ui / "icon_a.png")
+            Image.new("RGBA", (16, 16), "yellow").save(dst_ui / "icon_a.png")
+
+            first = MainController()
+            first.on_paths_changed(str(src_action), str(dst_action))
+            self._wait_until(lambda: not first._scan_in_progress, timeout=8.0)
+            self.assertTrue(first.path_presets.save_workspace_preset("角色动作"))
+
+            # 切到 UI 模式再保存第二个预设
+            first.source_target_bar.mode_ui_button.click()
+            self._wait_until(lambda: not first._scan_in_progress, timeout=8.0)
+            first.on_paths_changed(str(src_ui), str(dst_ui))
+            self._wait_until(lambda: not first._scan_in_progress, timeout=8.0)
+            self.assertTrue(first.path_presets.save_workspace_preset("UI图标"))
+            self._wait_threads_released(first)
+            self._dispose(first)
+
+            # 重启新控制器：预设应自动恢复；一键应用「角色动作」会同时切回动作模式和目录
+            second = MainController()
+            self.assertEqual([p.name for p in second._workspace_presets], ["角色动作", "UI图标"])
+            self.assertEqual(second.state.sync_options.mode, SYNC_MODE_UI)
+            action_preset = next(p for p in second._workspace_presets if p.name == "角色动作")
+            second.path_presets.apply_workspace_preset(action_preset)
+            self._wait_until(lambda: not second._scan_in_progress, timeout=8.0)
+
+            self.assertEqual(second.state.sync_options.mode, SYNC_MODE_AUTO)
+            self.assertEqual(second.source_target_bar.paths(), (normalize_path(str(src_action)), normalize_path(str(dst_action))))
+            self.assertEqual(second.action_diff_panel.view_mode, "matrix")
+            self._wait_threads_released(second)
+            second.settings.clear()
+            second.settings.sync()
+            self._dispose(second)
+
+    def test_matrix_polish_missing_frames_bold_header_and_legend(self) -> None:
+        """矩阵细节优化：长动作名加粗行头不裁切、缺帧格子紫色强提醒、六项图例完整不溢出。"""
+        from PySide6.QtGui import QFont, QFontMetrics
+
+        diffs = [
+            FileDiffItem("SE/ride_idle/r_001.png", "r_001.png", "different", "src1", "dst1", 100),
+            FileDiffItem("SE/ride_idle/r_002.png", "r_002.png", "only_right", None, "dst2", 100),
+            FileDiffItem("SE/ride_idle/r_003.png", "r_003.png", "only_right", None, "dst3", 100),
+        ]
+        action = ActionDiffItem("SE/ride_idle", "ride_idle", "SE/ride_idle", "different", None, None, diffs)
+        panel = ActionDiffPanel()
+        panel.resize(460, 480)
+        panel.show()
+        panel.populate([action])
+        self.app.processEvents()
+
+        matrix = panel.matrix_view
+        bold_font = QFont(matrix.row_header.font())
+        bold_font.setBold(True)
+        bold_w = QFontMetrics(bold_font).horizontalAdvance("ride_idle")
+        self.assertGreaterEqual(matrix.row_header.width(), bold_w + 28)
+
+        cell = matrix.cell_widget("ride_idle", "SE")
+        self.assertIsNotNone(cell)
+        assert cell is not None
+        self.assertIn("-2", cell.badge_label.text())
+        self.assertEqual(cell._base_fg, "#d7a8f5")
+        self.assertIn("来源缺少 2 个文件", cell.toolTip())
+        self.assertGreaterEqual(matrix.table.columnWidth(0), 82)
+
+        legend_texts = [chip.text() for chip in matrix.legend_chips]
+        self.assertTrue(any("缺帧" in t for t in legend_texts))
+        self.assertTrue(any("多出文件" in t for t in legend_texts))
+        self._dispose(panel)
+
     def test_compass_toggle_persists_across_restart(self) -> None:
         settings = create_app_settings()
         settings.clear()

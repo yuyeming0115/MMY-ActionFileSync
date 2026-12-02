@@ -116,13 +116,13 @@ class MainWindow(QMainWindow):
             QFrame[pathRole="source"] {
                 background: #1f2d3a;
                 border: 1px solid #2f5374;
-                border-top: 4px solid #1769aa;
+                border-top: 2px solid #1769aa;
                 border-radius: 6px;
             }
             QFrame[pathRole="target"] {
                 background: #2a2118;
                 border: 1px solid #7a4a2a;
-                border-top: 4px solid #a4510b;
+                border-top: 2px solid #a4510b;
                 border-radius: 6px;
             }
             QFrame QLabel, QFrame QLineEdit, QFrame QToolButton { background: transparent; }
@@ -149,7 +149,7 @@ class MainWindow(QMainWindow):
             QWidget[previewPanelRole="source"] QLabel,
             QWidget[previewPanelRole="target"] QLabel { background: transparent; border: 0; }
             QLabel[pathHint="true"] { color: #96A1AD; font-size: 12px; }
-            QLabel[directionArrow="true"] { color: #96A1AD; font-size: 24px; }
+            QLabel[directionArrow="true"] { color: #96A1AD; font-size: 16px; font-weight: 600; }
             QLabel[previewAction="true"] { font-weight: 600; }
             QLabel[hintBadge="true"] {
                 background: #2A2E33; color: #96A1AD; padding: 3px 8px; border-radius: 4px;
@@ -422,6 +422,39 @@ class MainWindow(QMainWindow):
             QLineEdit {
                 background: #2A2E33; border: 1px solid #3A3F46; border-radius: 6px; padding: 5px 8px;
                 color: #E8E4D9; min-height: 28px;
+            }
+            QFrame[pathRole="source"] QLineEdit,
+            QFrame[pathRole="target"] QLineEdit {
+                min-height: 22px;
+                padding: 2px 6px;
+            }
+            QFrame[pathRole="source"] QToolButton,
+            QFrame[pathRole="target"] QToolButton {
+                min-height: 22px;
+                min-width: 24px;
+                padding: 2px 4px;
+            }
+            QPushButton[backupStatusButton="true"] {
+                background: #23282e;
+                border: 1px solid #35414f;
+                border-radius: 5px;
+                padding: 3px 9px;
+                min-height: 24px;
+                font-size: 12px;
+                color: #96A1AD;
+            }
+            QPushButton[backupStatusButton="true"][backupEnabled="true"] {
+                color: #66bb6a;
+                border-color: rgba(76, 175, 80, 0.45);
+                background: rgba(76, 175, 80, 0.10);
+            }
+            QPushButton[backupStatusButton="true"][backupEnabled="false"] {
+                color: #e0a040;
+                border-color: rgba(224, 160, 64, 0.45);
+                background: rgba(224, 160, 64, 0.10);
+            }
+            QPushButton[backupStatusButton="true"]:hover {
+                border-color: #5b9bd5;
             }
             QTreeView {
                 background: #23262a; alternate-background-color: #1E2023; border: 1px solid #3A3F46;

@@ -16,7 +16,7 @@ from pathlib import Path, PurePosixPath
 import re
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QKeySequence, QPainter, QPainterPath, QPen, QShortcut
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeySequence, QPainter, QPainterPath, QPen, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
 
 from models.action_diff import ActionDiffItem, FileDiffItem
 from models.selection_store import ALL, NONE, PARTIAL, SelectionStore
+from views.flow_layout import ButtonRowArea
 
 # 状态配色与清单保持同一视觉语义，避免用户在矩阵和列表之间切换时重新记忆颜色
 _MATRIX_STATUS_STYLES = {
@@ -132,10 +133,13 @@ class _CheckableHeaderView(QHeaderView):
         if model is not None:
             raw = model.headerData(logicalIndex, self.orientation(), Qt.DisplayRole)
             text = "" if raw is None else str(raw)
-        # 预留左侧复选框（13px）+ 左右边距，避免长动作名（如 ride_idle）被裁断
-        text_width = self.fontMetrics().horizontalAdvance(text)
-        wanted_width = 8 + 13 + 6 + text_width + 10
-        wanted_height = max(28, self.fontMetrics().height() + 10)
+        # paintSection 对行头/选中列头会加粗绘制，测量宽度必须同步用粗体字体，避免 ride_idle 右侧被裁
+        bold_font = QFont(self.font())
+        bold_font.setBold(True)
+        metrics = QFontMetrics(bold_font)
+        text_width = metrics.horizontalAdvance(text)
+        wanted_width = 7 + 13 + 6 + text_width + 14
+        wanted_height = max(28, metrics.height() + 10)
         return QSize(max(base.width(), wanted_width), max(base.height(), wanted_height))
 
     def mouseMoveEvent(self, event) -> None:  # type: ignore[override]
@@ -326,6 +330,7 @@ class _MatrixCellWidget(QFrame):
         self.checkbox.setEnabled(can_transfer)
 
         style = _MATRIX_STATUS_STYLES.get(action.status, _MATRIX_STATUS_STYLES["unknown"])
+        bg = style["bg"]
         fg = style["fg"]
         border = f"1px solid {style['border']}"
         bold = False
@@ -338,13 +343,20 @@ class _MatrixCellWidget(QFrame):
         else:
             badge_text = "?"
 
+        counts = action.change_counts
         if action.adds_extra_to_existing_target:
             fg = "#ff6b5e"
             border = "1px solid rgba(255, 107, 94, 0.55)"
             bold = True
+        elif action.status == "different" and counts["only_right"] > 0:
+            # 来源缺帧（SVN 有而来源未导出）：用紫色边框+醒目紫色字提醒，不会删除 SVN 旧文件但需确认
+            bg = "rgba(185, 133, 217, 0.16)"
+            fg = "#d7a8f5"
+            border = "1px solid rgba(185, 133, 217, 0.68)"
+            bold = True
 
         self.badge_label.setText(badge_text)
-        self._base_bg = style["bg"]
+        self._base_bg = bg
         self._base_border = border
         self._base_fg = fg
         self._base_bold = bold
@@ -354,11 +366,13 @@ class _MatrixCellWidget(QFrame):
     def _build_tooltip(self, action: ActionDiffItem, status_label: str) -> str:
         lines = [f"{self.direction} · {action.action_name}（{status_label}）"]
         counts = action.change_counts
+        if counts["only_right"] > 0 and action.status == "different":
+            lines.append(f"⚠ 来源缺少 {counts['only_right']} 个文件（SVN 原文件不会被删除）")
         if counts["only_left"]:
             lines.append(f"+{counts['only_left']} 个新增文件，SVN 里还没有")
         if counts["different"]:
             lines.append(f"~{counts['different']} 个内容变更文件，传输会覆盖旧文件")
-        if counts["only_right"]:
+        if counts["only_right"] and action.status != "different":
             lines.append(f"-{counts['only_right']} 个仅 SVN 有文件，不会被删除")
         if action.adds_extra_to_existing_target:
             lines.append(f"强提示：SVN 已有该动作，传输会额外多出 {counts['only_left']} 个新文件")
@@ -678,7 +692,7 @@ class ActionMatrixView(QWidget):
         self.col_header = _CheckableHeaderView(Qt.Horizontal, self.table)
         self.row_header = _CheckableHeaderView(Qt.Vertical, self.table)
         self.col_header.setStretchLastSection(False)
-        self.col_header.setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.col_header.setSectionResizeMode(QHeaderView.Interactive)
         self.row_header.setSectionResizeMode(QHeaderView.Fixed)
         self.row_header.setDefaultSectionSize(36)
         self.table.setHorizontalHeader(self.col_header)
@@ -696,14 +710,19 @@ class ActionMatrixView(QWidget):
 
         self.file_drawer = MatrixFileDrawer(self._selection, self)
 
-        legend_row = QHBoxLayout()
-        legend_row.setContentsMargins(2, 0, 2, 0)
-        legend_row.setSpacing(10)
-        legend_row.addWidget(self._make_legend_chip("内容变更 ~帧", "rgba(224, 160, 64, 0.25)", "#f0b85c"))
-        legend_row.addWidget(self._make_legend_chip("新增 +帧", "rgba(76, 175, 80, 0.25)", "#66bb6a"))
-        legend_row.addWidget(self._make_legend_chip("已一致 =", "#25292e", "#96A1AD"))
-        legend_row.addWidget(self._make_legend_chip("缺朝向 —", "transparent", "#6D7782", dashed=True))
-        legend_row.addStretch(1)
+        self.legend_bar = ButtonRowArea("矩阵图例", max_lines=2, spacing=6, min_line_padding=4)
+        legend_flow = self.legend_bar.flow()
+        self.legend_chips = [
+            self._make_legend_chip("变更 ~帧", "rgba(224, 160, 64, 0.25)", "#f0b85c"),
+            self._make_legend_chip("新增 +帧", "rgba(76, 175, 80, 0.25)", "#66bb6a"),
+            self._make_legend_chip("缺帧 -帧/SVN", "rgba(185, 133, 217, 0.20)", "#d7a8f5"),
+            self._make_legend_chip("多出文件", "rgba(255, 107, 94, 0.20)", "#ff6b5e"),
+            self._make_legend_chip("已一致 =", "#25292e", "#96A1AD"),
+            self._make_legend_chip("缺朝向 —", "transparent", "#6D7782", dashed=True),
+        ]
+        for chip in self.legend_chips:
+            legend_flow.addWidget(chip)
+        self.legend_bar.sync_height()
 
         hint_label = QLabel("提示：点格子切换预览，勾选框 / 行头 / 列头决定传输范围，双击格子展开文件明细。")
         hint_label.setProperty("secondaryText", True)
@@ -712,7 +731,7 @@ class ActionMatrixView(QWidget):
 
         layout.addWidget(self.stack, 1)
         layout.addWidget(self.file_drawer)
-        layout.addLayout(legend_row)
+        layout.addWidget(self.legend_bar)
         layout.addWidget(hint_label)
 
         self.col_header.sectionClicked.connect(self._on_col_header_clicked)
@@ -976,11 +995,49 @@ class ActionMatrixView(QWidget):
             self.file_drawer.close_drawer()
 
         self.sync_selection()
-        self.table.resizeColumnsToContents()
-        for col_idx in range(len(self._directions)):
-            if self.table.columnWidth(col_idx) < 76:
-                self.table.setColumnWidth(col_idx, 76)
+        self._fit_row_header_width()
         self.stack.setCurrentWidget(self.table)
+        self._fit_column_widths()
+
+    def resizeEvent(self, event) -> None:  # type: ignore[override]
+        super().resizeEvent(event)
+        if self._directions:
+            self._fit_column_widths()
+
+    def _fit_row_header_width(self) -> None:
+        bold_font = QFont(self.row_header.font())
+        bold_font.setBold(True)
+        metrics = QFontMetrics(bold_font)
+        max_text_w = max((metrics.horizontalAdvance(name) for name in self._rows), default=40)
+        wanted = max(84, min(180, 7 + 13 + 6 + max_text_w + 14))
+        self.row_header.setFixedWidth(wanted)
+
+    def _fit_column_widths(self) -> None:
+        col_count = len(self._directions)
+        if col_count == 0:
+            return
+        bold_font = QFont(self.col_header.font())
+        bold_font.setBold(True)
+        header_metrics = QFontMetrics(bold_font)
+        min_widths: list[int] = []
+        for direction in self._directions:
+            header_w = 7 + 13 + 6 + header_metrics.horizontalAdvance(direction) + 12
+            cell_w = 0
+            for action_name in self._rows:
+                cell = self._cell_widgets.get((action_name, direction))
+                if cell is not None:
+                    cell_w = max(cell_w, cell.sizeHint().width() + 6)
+            min_widths.append(max(82, header_w, cell_w))
+
+        available = max(0, self.table.viewport().width() - 2)
+        total_min = sum(min_widths)
+        if available > total_min:
+            extra_per_col = (available - total_min) // col_count
+            for col_idx, base_w in enumerate(min_widths):
+                self.table.setColumnWidth(col_idx, min(112, base_w + extra_per_col))
+        else:
+            for col_idx, base_w in enumerate(min_widths):
+                self.table.setColumnWidth(col_idx, base_w)
 
     def _row_transferable_paths(self, action_name: str) -> set[str]:
         paths: set[str] = set()

@@ -9,12 +9,14 @@ from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QCheckBox,
+    QDialog,
     QFileDialog,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMenu,
     QMessageBox,
     QPushButton,
@@ -35,6 +37,7 @@ from models.sync_options import (
 )
 from utils.path_matcher import normalize_path
 from utils.pinned_paths import contains_pinned_path, format_pinned_labels
+from utils.workspace_presets import WorkspacePreset
 from views.flow_layout import ButtonRowArea
 
 
@@ -103,34 +106,31 @@ class DropPathEdit(QLineEdit):
 
 
 class PathRoleField(QFrame):
+    """单行紧凑路径输入框（仅在目标不同名等异常时展开底部一行红字提醒）。"""
+
     path_changed = Signal(str)
     pin_clicked = Signal()
-    # 点击右上角警告里的修正链接时发出（见 set_warning），具体做什么由控制器决定
+    # 点击警告里的修正链接时发出（见 set_warning），具体做什么由控制器决定
     warning_link_clicked = Signal()
 
     def __init__(self, title: str, role_text: str, role: str, *, enable_pin: bool = False) -> None:
         super().__init__()
         self.setProperty("pathRole", role)
+        # 设为 Ignored 水平策略，确保单行顶栏里来源与目标框按 1:1 严格平分宽度
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 6, 10, 7)
-        layout.setSpacing(4)
+        layout.setContentsMargins(8, 3, 8, 3)
+        layout.setSpacing(2)
 
-        heading = QHBoxLayout()
+        main_row = QHBoxLayout()
+        main_row.setContentsMargins(0, 0, 0, 0)
+        main_row.setSpacing(4)
+
         self.title_label = QLabel(title)
         self.title_label.setProperty("pathTitle", True)
-        self.role_label = QLabel(role_text)
-        self.role_label.setProperty("pathHint", True)
-        # 右上角这行平时是灰色提示（如「将写入/覆盖」）；出问题时 set_warning 会把它换成红色警告
-        self._default_role_text = role_text
-        self._warning_message = ""
-        self.role_label.setTextInteractionFlags(Qt.LinksAccessibleByMouse)
-        self.role_label.linkActivated.connect(lambda _href: self.warning_link_clicked.emit())
-        heading.addWidget(self.title_label)
-        heading.addStretch(1)
-        heading.addWidget(self.role_label)
+        self.title_label.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.title_label.setToolTip(role_text)
 
-        path_row = QHBoxLayout()
-        path_row.setSpacing(6)
         self.edit = DropPathEdit()
         self.button = QToolButton()
         self.button.setIcon(self.style().standardIcon(QStyle.SP_DirOpenIcon))
@@ -150,14 +150,25 @@ class PathRoleField(QFrame):
         self.recent_button.setText("▼")
         self.recent_button.setToolTip("最近目录")
         self.recent_button.setAccessibleName("最近目录")
-        path_row.addWidget(self.edit, 1)
-        path_row.addWidget(self.button)
-        if self.pin_button is not None:
-            path_row.addWidget(self.pin_button)
-        path_row.addWidget(self.recent_button)
 
-        layout.addLayout(heading)
-        layout.addLayout(path_row)
+        main_row.addWidget(self.title_label)
+        main_row.addWidget(self.edit, 1)
+        main_row.addWidget(self.button)
+        if self.pin_button is not None:
+            main_row.addWidget(self.pin_button)
+        main_row.addWidget(self.recent_button)
+
+        # 平时隐藏提示行，只在目录不同名报警时展开一行红色修正条，不常驻占顶部高度
+        self._default_role_text = role_text
+        self._warning_message = ""
+        self.role_label = QLabel(role_text)
+        self.role_label.setProperty("pathHint", True)
+        self.role_label.setTextInteractionFlags(Qt.LinksAccessibleByMouse)
+        self.role_label.linkActivated.connect(lambda _href: self.warning_link_clicked.emit())
+        self.role_label.setVisible(False)
+
+        layout.addLayout(main_row)
+        layout.addWidget(self.role_label)
 
         self._recent_paths: list[str] = []
         self.edit.path_dropped.connect(self._set_path)
@@ -202,32 +213,24 @@ class PathRoleField(QFrame):
         self.title_label.setText(title)
 
     def set_warning(self, message: str, link_text: str = "", tooltip: str = "") -> None:
-        """在路径框右上角显示红色警告；message 传空字符串表示清除警告、恢复普通提示。
-
-        Args:
-            message: 警告内容，例如「与来源「503094」不同名」。
-            link_text: 可点击的修正链接文字，例如「新建「503094」」；为空就不显示链接。
-                点击后发出 warning_link_clicked 信号。
-            tooltip: 鼠标悬停时显示的详细说明。
-        """
+        """在路径框内显示红色警告；message 传空字符串表示清除警告并收起警告行。"""
         self._warning_message = message
         if not message:
-            # 恢复成原来的灰色提示
             self.role_label.setTextFormat(Qt.PlainText)
             self.role_label.setText(self._default_role_text)
             self.role_label.setStyleSheet("")
             self.role_label.setToolTip("")
+            self.role_label.setVisible(False)
             return
-        # 用富文本（HTML）才能在一行里放可点击的链接；
-        # escape 是为了防止文件夹名里的 < > & 等字符被当成 HTML 标签
+        # 用富文本（HTML）在一行里放可点击链接，escape 避免文件夹名里的符号被当成标签
         html = f"⚠ {escape(message)}"
         if link_text:
             html += f' · <a href="fix"><span style="color:#82b8e8;">{escape(link_text)}</span></a>'
         self.role_label.setTextFormat(Qt.RichText)
         self.role_label.setText(html)
-        # 红字加粗，和传输确认窗口里的强提示用同一种红色
-        self.role_label.setStyleSheet("color: #ff6b5e; font-weight: 600;")
+        self.role_label.setStyleSheet("color: #ff6b5e; font-size: 12px; font-weight: 600;")
         self.role_label.setToolTip(tooltip)
+        self.role_label.setVisible(True)
 
     def warning_message(self) -> str:
         """当前显示的警告内容；没有警告时返回空字符串（主要给测试用）。"""
@@ -239,7 +242,7 @@ class PathRoleField(QFrame):
 
 
 class PinnedTargetBar(QFrame):
-    """右侧常用目录钉固快捷栏：一键切换右侧目标目录，右键可取消固定或排序。"""
+    """右侧常用目录钉固管理栏（Stage 3-3 起收纳到预设管理弹窗中，保留全部交互与右键菜单）。"""
 
     path_selected = Signal(str)
     unpin_requested = Signal(str)
@@ -316,7 +319,7 @@ class PinnedTargetBar(QFrame):
         self.add_button.ensurePolished()
         self.add_button.setHidden(False)
         if not self._paths:
-            hint = QLabel("点击上方 📌 或 + 固定常用目录", self.flow_area._row)
+            hint = QLabel("点击顶栏 📌 或 + 固定常用目录", self.flow_area._row)
             hint.setProperty("pinnedEmptyHint", True)
             hint.setMinimumHeight(max(20, self.add_button.sizeHint().height()))
             flow.addWidget(hint)
@@ -333,7 +336,6 @@ class PinnedTargetBar(QFrame):
             button.setChecked(bool(active_key) and normalize_path(path).casefold() == active_key)
 
     def _on_chip_clicked(self, path: str) -> None:
-        # 点击已激活按钮时 Qt 会先翻转 checked 态，这里先回正，避免视觉闪烁失真
         self.set_active_path(self._active_path)
         self.path_selected.emit(path)
 
@@ -362,7 +364,7 @@ class PinnedTargetBar(QFrame):
 
 
 class BackupConfigBar(QFrame):
-    """顶部传输前自动回滚备份设置条（方案 A：仅备份将被覆盖的目标旧文件）。"""
+    """覆盖前自动备份配置条（Stage 3-3 起放入备份设置弹窗，不再占顶部主工作区）。"""
 
     config_changed = Signal(bool, str)
     config_edited = Signal(bool, str)
@@ -381,8 +383,6 @@ class BackupConfigBar(QFrame):
         layout.setContentsMargins(8, 3, 8, 3)
         layout.setSpacing(6)
 
-        # 以前叫「传输前备份zip」，又放在来源下面，容易误以为备份的是来源文件。
-        # 实际备份的是目标（SVN）里即将被覆盖的旧文件，所以文字直接写明。
         self.enabled_checkbox = _BackupToggleCheckBox("覆盖前备份 SVN 旧文件")
         self.enabled_checkbox.setProperty("backupToggle", True)
         self.enabled_checkbox.setChecked(True)
@@ -508,6 +508,133 @@ class BackupConfigBar(QFrame):
             menu.deleteLater()
 
 
+class BackupSettingsDialog(QDialog):
+    """覆盖前备份设置弹窗（由底部状态按钮「● 备份:开/关」打开）。"""
+
+    def __init__(self, backup_bar: BackupConfigBar, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("覆盖前自动备份设置")
+        self.setMinimumWidth(620)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(10)
+
+        desc = QLabel(
+            "开启后，每次点击「开始传输」且会覆盖目标文件时，"
+            "系统会先将目标（SVN）里将被覆盖的旧文件打包成 zip，方便随时回滚。"
+        )
+        desc.setProperty("secondaryText", True)
+        desc.setWordWrap(True)
+
+        layout.addWidget(desc)
+        layout.addWidget(backup_bar)
+
+        buttons_row = QHBoxLayout()
+        self.reset_button = QPushButton("恢复默认目录")
+        self.close_button = QPushButton("完成")
+        self.close_button.setProperty("primaryAction", True)
+        buttons_row.addWidget(self.reset_button)
+        buttons_row.addStretch(1)
+        buttons_row.addWidget(self.close_button)
+        layout.addLayout(buttons_row)
+
+        self.reset_button.clicked.connect(backup_bar.reset_default_requested.emit)
+        self.close_button.clicked.connect(self.accept)
+
+
+class PresetsManagerDialog(QDialog):
+    """工作预设与常用目录管理弹窗（从顶部「预设 ▾」进入）。"""
+
+    workspace_preset_selected = Signal(object)
+    save_workspace_preset_requested = Signal()
+    delete_workspace_preset_requested = Signal(str)
+
+    def __init__(self, pinned_target_bar: PinnedTargetBar, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("预设与常用目录管理")
+        self.resize(640, 380)
+        self._presets: list[WorkspacePreset] = []
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(10)
+
+        preset_header = QHBoxLayout()
+        title = QLabel("工作预设（来源 + 目标 + 模式一体）")
+        title.setProperty("sectionTitle", True)
+        self.save_current_button = QPushButton("＋ 保存当前为预设…")
+        preset_header.addWidget(title)
+        preset_header.addStretch(1)
+        preset_header.addWidget(self.save_current_button)
+
+        self.preset_list = QListWidget()
+        self.preset_list.setAlternatingRowColors(True)
+
+        action_row = QHBoxLayout()
+        self.apply_button = QPushButton("应用选中预设")
+        self.delete_button = QPushButton("删除选中预设")
+        self.apply_button.setEnabled(False)
+        self.delete_button.setEnabled(False)
+        action_row.addWidget(self.apply_button)
+        action_row.addWidget(self.delete_button)
+        action_row.addStretch(1)
+
+        pinned_label = QLabel("右侧常用目录快捷钉固")
+        pinned_label.setProperty("sectionTitle", True)
+
+        close_row = QHBoxLayout()
+        close_row.addStretch(1)
+        self.close_button = QPushButton("关闭")
+        close_row.addWidget(self.close_button)
+
+        layout.addLayout(preset_header)
+        layout.addWidget(self.preset_list, 1)
+        layout.addLayout(action_row)
+        layout.addWidget(pinned_label)
+        layout.addWidget(pinned_target_bar)
+        layout.addLayout(close_row)
+
+        self.save_current_button.clicked.connect(self.save_workspace_preset_requested.emit)
+        self.apply_button.clicked.connect(self._apply_selected)
+        self.delete_button.clicked.connect(self._delete_selected)
+        self.preset_list.itemSelectionChanged.connect(self._sync_buttons)
+        self.preset_list.itemDoubleClicked.connect(lambda _item: self._apply_selected())
+        self.close_button.clicked.connect(self.accept)
+
+    def set_workspace_presets(self, presets: list[WorkspacePreset]) -> None:
+        self._presets = list(presets)
+        self.preset_list.clear()
+        for preset in self._presets:
+            mode_tag = "UI" if preset.mode == SYNC_MODE_UI else "动作/图集"
+            text = f"[{mode_tag}] {preset.name}   ({preset.source_path or '-'} → {preset.target_path or '-'})"
+            item = QListWidgetItem(text)
+            item.setData(Qt.UserRole, preset)
+            self.preset_list.addItem(item)
+        self._sync_buttons()
+
+    def _sync_buttons(self) -> None:
+        has_sel = self.preset_list.currentItem() is not None
+        self.apply_button.setEnabled(has_sel)
+        self.delete_button.setEnabled(has_sel)
+
+    def _apply_selected(self) -> None:
+        item = self.preset_list.currentItem()
+        if item is None:
+            return
+        preset = item.data(Qt.UserRole)
+        if isinstance(preset, WorkspacePreset):
+            self.workspace_preset_selected.emit(preset)
+            self.accept()
+
+    def _delete_selected(self) -> None:
+        item = self.preset_list.currentItem()
+        if item is None:
+            return
+        preset = item.data(Qt.UserRole)
+        if isinstance(preset, WorkspacePreset):
+            self.delete_workspace_preset_requested.emit(preset.name)
+
+
 class UIOptionBar(QFrame):
     """UI 资源模式专属策略栏：匹配策略、仅覆盖已有开关、非图片过滤开关。"""
 
@@ -608,19 +735,25 @@ class SourceTargetBar(QWidget):
     open_backup_dir_requested = Signal(str)
     reset_backup_dir_requested = Signal()
     sync_options_changed = Signal(object)
+    workspace_preset_selected = Signal(object)
+    save_workspace_preset_requested = Signal()
+    delete_workspace_preset_requested = Signal(str)
 
     def __init__(self) -> None:
         super().__init__()
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self._pinned_targets: list[str] = []
+        self._workspace_presets: list[WorkspacePreset] = []
         self._syncing_options = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(5)
+        layout.setSpacing(4)
 
+        # Stage 3-3：把以前三行（标题工具条 + 大路径双栏 + 备份条/常用条）压成一行主工具条
         toolbar = QHBoxLayout()
-        title = QLabel("MMY Action File Sync")
-        title.setProperty("appTitle", True)
+        toolbar.setContentsMargins(0, 0, 0, 0)
+        toolbar.setSpacing(6)
+
         self.mode_group = QButtonGroup(self)
         self.mode_group.setExclusive(True)
         self.mode_auto_button = QPushButton("动作/图集")
@@ -635,15 +768,27 @@ class SourceTargetBar(QWidget):
         self.mode_group.addButton(self.mode_auto_button, 0)
         self.mode_group.addButton(self.mode_ui_button, 1)
 
-        self.status_label = QLabel("请选择来源和目标目录")
-        self.status_label.setProperty("scanStatus", "idle")
-        self.refresh_button = QPushButton("刷新对比")
+        self.source_field = PathRoleField("来源", "从这里读取", "source")
+        arrow = QLabel("→")
+        arrow.setProperty("directionArrow", True)
+        arrow.setAlignment(Qt.AlignCenter)
+        arrow.setToolTip("单向复制到右侧目标（SVN）目录")
+        self.target_field = PathRoleField("目标 SVN", "将写入/覆盖", "target", enable_pin=True)
+
+        self.presets_menu = QMenu(self)
+        self.presets_menu.setToolTipsVisible(True)
+        self.presets_button = QToolButton()
+        self.presets_button.setText("预设")
+        self.presets_button.setMenu(self.presets_menu)
+        self.presets_button.setPopupMode(QToolButton.InstantPopup)
+        self.presets_button.setToolTip("工作预设（来源+目标+模式一体）与右侧常用目录")
+        self.presets_button.setAccessibleName("工作预设菜单")
+
+        self.refresh_button = QPushButton("刷新")
+        self.refresh_button.setToolTip("重新扫描并对比左右目录")
         self.cancel_button = QPushButton("取消")
         self.cancel_button.setVisible(False)
-        # —— 「工具」菜单：放平时不常用的操作 ——
-        # 以前「冗余帧扫描」「清空」是两个独立按钮，「清空」还紧挨着「刷新对比」，容易误点。
-        # 现在收进一个下拉菜单，顶部只留一个「工具」按钮。
-        # 菜单项用 QAction（菜单里的一项），它和按钮一样有 setEnabled / setVisible / triggered（被点击）。
+
         self.tools_menu = QMenu(self)
         self.redundancy_action = QAction("冗余帧扫描", self)
         self.redundancy_action.setToolTip("扫描目录里多余朝向的冗余动作帧，确认后整体移动到备份目录")
@@ -653,65 +798,42 @@ class SourceTargetBar(QWidget):
         self.clear_action.setToolTip("清空来源、目标和清单显示；不会忘记最近目录、常用目录和备份设置")
         self.tools_menu.addAction(self.redundancy_action)
         self.tools_menu.addAction(self.open_backup_dir_action)
-        self.tools_menu.addSeparator()  # 分隔线：把「清空界面」和其他工具隔开，减少误点
+        self.tools_menu.addSeparator()
         self.tools_menu.addAction(self.clear_action)
-        # 菜单项默认不显示悬停提示，打开这个开关后才会显示上面写的 setToolTip
         self.tools_menu.setToolTipsVisible(True)
         self.tools_button = QToolButton()
         self.tools_button.setText("工具")
         self.tools_button.setMenu(self.tools_menu)
-        # InstantPopup：点一下按钮就直接弹出菜单（而不是要点按钮旁边的小箭头）
         self.tools_button.setPopupMode(QToolButton.InstantPopup)
         self.tools_button.setToolTip("冗余帧扫描、打开备份目录、清空界面")
         self.tools_button.setAccessibleName("工具菜单")
-        toolbar.addWidget(title)
-        toolbar.addSpacing(8)
+
         toolbar.addWidget(self.mode_auto_button)
         toolbar.addWidget(self.mode_ui_button)
-        toolbar.addSpacing(8)
-        toolbar.addWidget(self.status_label)
-        toolbar.addStretch(1)
+        toolbar.addWidget(self.source_field, 1)
+        toolbar.addWidget(arrow)
+        toolbar.addWidget(self.target_field, 1)
+        toolbar.addWidget(self.presets_button)
         toolbar.addWidget(self.refresh_button)
         toolbar.addWidget(self.cancel_button)
         toolbar.addWidget(self.tools_button)
 
-        path_grid = QGridLayout()
-        path_grid.setContentsMargins(0, 0, 0, 0)
-        path_grid.setHorizontalSpacing(12)
-        path_grid.setVerticalSpacing(4)
-        path_grid.setColumnStretch(0, 1)
-        path_grid.setColumnStretch(1, 0)
-        path_grid.setColumnStretch(2, 1)
+        self.status_label = QLabel("请选择来源和目标目录")
+        self.status_label.setProperty("scanStatus", "idle")
+        self.status_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.status_label.setStyleSheet("font-size: 12px;")
 
-        self.source_field = PathRoleField("来源｜新动作目录", "从这里读取", "source")
-        direction = QWidget()
-        direction_layout = QVBoxLayout(direction)
-        direction_layout.setContentsMargins(4, 0, 4, 0)
-        direction_layout.setSpacing(0)
-        arrow = QLabel("→")
-        arrow.setProperty("directionArrow", True)
-        arrow.setAlignment(Qt.AlignCenter)
-        copy_label = QLabel("复制到")
-        copy_label.setProperty("directionLabel", True)
-        copy_label.setAlignment(Qt.AlignCenter)
-        direction_layout.addStretch(1)
-        direction_layout.addWidget(arrow)
-        direction_layout.addWidget(copy_label)
-        direction_layout.addStretch(1)
-        self.target_field = PathRoleField("目标｜SVN 工作目录", "将写入/覆盖", "target", enable_pin=True)
+        # 保留现有子控件实例，但把它们安放进弹窗里，彻底释放顶部主工作区空间
         self.backup_bar = BackupConfigBar()
         self.pinned_target_bar = PinnedTargetBar()
+        self.backup_dialog = BackupSettingsDialog(self.backup_bar, self)
+        self.presets_dialog = PresetsManagerDialog(self.pinned_target_bar, self)
+
         self.ui_option_bar = UIOptionBar()
         self.ui_option_bar.setVisible(False)
 
-        path_grid.addWidget(self.source_field, 0, 0)
-        path_grid.addWidget(direction, 0, 1)
-        path_grid.addWidget(self.target_field, 0, 2)
-        path_grid.addWidget(self.backup_bar, 1, 0, Qt.AlignTop)
-        path_grid.addWidget(self.pinned_target_bar, 1, 2)
-
         layout.addLayout(toolbar)
-        layout.addLayout(path_grid)
+        layout.addWidget(self.status_label)
         layout.addWidget(self.ui_option_bar)
 
         self.mode_group.idClicked.connect(lambda _id: self._on_sync_options_ui_changed())
@@ -728,14 +850,17 @@ class SourceTargetBar(QWidget):
         self.pinned_target_bar.add_requested.connect(self.add_pinned_target_requested.emit)
         self.pinned_target_bar.unpin_requested.connect(self.unpin_target_requested.emit)
         self.pinned_target_bar.move_requested.connect(self.move_pinned_target_requested.emit)
+        self.presets_dialog.workspace_preset_selected.connect(self.workspace_preset_selected.emit)
+        self.presets_dialog.save_workspace_preset_requested.connect(self.save_workspace_preset_requested.emit)
+        self.presets_dialog.delete_workspace_preset_requested.connect(self.delete_workspace_preset_requested.emit)
         self.refresh_button.clicked.connect(self.refresh_requested.emit)
         self.cancel_button.clicked.connect(self.cancel_requested.emit)
-        # 菜单项被点击（triggered）时，发出和以前按钮一样的信号，控制器那边不用改
         self.clear_action.triggered.connect(lambda _checked=False: self.clear_requested.emit())
         self.redundancy_action.triggered.connect(lambda _checked=False: self.redundancy_scan_requested.emit())
         self.open_backup_dir_action.triggered.connect(
             lambda _checked=False: self.open_backup_dir_requested.emit(self.backup_bar.backup_dir())
         )
+        self._rebuild_presets_menu()
 
     def set_paths(self, source: str, target: str) -> None:
         self.source_field.set_path(source)
@@ -750,6 +875,58 @@ class SourceTargetBar(QWidget):
         self._pinned_targets = list(paths or [])
         self.pinned_target_bar.set_paths(self._pinned_targets, self.target_field.path())
         self.sync_pinned_state()
+        self._rebuild_presets_menu()
+
+    def set_workspace_presets(self, presets: list[WorkspacePreset]) -> None:
+        """更新「预设 ▾」菜单和预设管理弹窗里的完整工作预设列表。"""
+        self._workspace_presets = list(presets or [])
+        self.presets_dialog.set_workspace_presets(self._workspace_presets)
+        self._rebuild_presets_menu()
+
+    def _rebuild_presets_menu(self) -> None:
+        self.presets_menu.clear()
+        if self._workspace_presets:
+            header = self.presets_menu.addAction("工作预设（来源 + 目标 + 模式）")
+            header.setEnabled(False)
+            for preset in self._workspace_presets:
+                tag = "UI" if preset.mode == SYNC_MODE_UI else "动作"
+                action = self.presets_menu.addAction(
+                    f"[{tag}] {preset.name}",
+                    lambda checked=False, p=preset: self.workspace_preset_selected.emit(p),
+                )
+                action.setToolTip(f"来源: {preset.source_path or '-'}\n目标: {preset.target_path or '-'}")
+            delete_menu = self.presets_menu.addMenu("删除工作预设")
+            for preset in self._workspace_presets:
+                delete_menu.addAction(
+                    preset.name,
+                    lambda checked=False, name=preset.name: self.delete_workspace_preset_requested.emit(name),
+                )
+        self.presets_menu.addAction(
+            "＋ 保存当前为工作预设…",
+            lambda _checked=False: self.save_workspace_preset_requested.emit(),
+        )
+        self.presets_menu.addSeparator()
+        pinned_header = self.presets_menu.addAction("右侧常用目标目录")
+        pinned_header.setEnabled(False)
+        labels = format_pinned_labels(self._pinned_targets)
+        for path, label in zip(self._pinned_targets, labels):
+            action = self.presets_menu.addAction(
+                f"📌 {label}",
+                lambda checked=False, p=path: self.pinned_target_selected.emit(p),
+            )
+            action.setToolTip(path)
+        self.presets_menu.addAction(
+            "＋ 固定新的右侧常用目录…",
+            lambda _checked=False: self.add_pinned_target_requested.emit(),
+        )
+        self.presets_menu.addSeparator()
+        self.presets_menu.addAction("管理常用目录与预设…", self.open_presets_dialog)
+
+    def open_backup_dialog(self) -> None:
+        self.backup_dialog.exec()
+
+    def open_presets_dialog(self) -> None:
+        self.presets_dialog.exec()
 
     def set_backup_config(self, enabled: bool, backup_dir: str) -> None:
         self.backup_bar.set_config(enabled, backup_dir)
@@ -778,11 +955,11 @@ class SourceTargetBar(QWidget):
         self.ui_option_bar.setEnabled(not busy)
         self.source_field.setEnabled(not busy)
         self.target_field.setEnabled(not busy)
+        self.presets_button.setEnabled(not busy)
         self.backup_bar.setEnabled(not busy)
         self.pinned_target_bar.setEnabled(not busy)
         self.refresh_button.setVisible(not busy)
         self.cancel_button.setVisible(busy)
-        # 扫描或传输进行中：不能清空界面、不能开冗余扫描；「打开备份目录」只是看看，不受影响
         self.clear_action.setEnabled(not busy)
         self.redundancy_action.setEnabled(not busy)
 
@@ -816,7 +993,7 @@ class SourceTargetBar(QWidget):
         self.ui_option_bar.setVisible(is_ui)
         # UI 资源模式没有朝向概念，菜单里不显示「冗余帧扫描」
         self.redundancy_action.setVisible(not is_ui)
-        self.source_field.set_title("来源｜UI 修改目录" if is_ui else "来源｜新动作目录")
+        self.source_field.set_title("来源(UI)" if is_ui else "来源")
 
     def _on_sync_options_ui_changed(self) -> None:
         if self._syncing_options:

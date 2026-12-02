@@ -78,13 +78,14 @@ class PinnedTargetUiTests(unittest.TestCase):
             ["角色输出图", "local-role", "3D角色-原始拆解序列帧"],
         )
 
-        # 最小窗口下不能出现按钮裁切，且右侧常用栏与右侧目标框宽度严格对齐
+        # 最小窗口下不能出现按钮裁切，且来源与目标框宽度严格对齐；常用栏收纳进预设弹窗
         controller.resize(controller.minimumSize())
         controller.show()
         self.app.processEvents()
         bar = controller.source_target_bar
         self.assertLessEqual(abs(bar.source_field.width() - bar.target_field.width()), 1)
-        self.assertEqual(bar.pinned_target_bar.width(), bar.target_field.width())
+        self.assertFalse(bar.pinned_target_bar.isVisibleTo(controller.window))
+        self.assertTrue(bar.presets_button.isVisible())
 
         clipped: list[str] = []
         for button in controller.findChildren(QAbstractButton):
@@ -130,6 +131,7 @@ class PinnedTargetUiTests(unittest.TestCase):
             controller = MainController()
             controller.resize(1360, 820)
             controller.show()
+            controller.source_target_bar.presets_dialog.show()
             self.app.processEvents()
 
             pinned_bar = controller.source_target_bar.pinned_target_bar
@@ -200,6 +202,7 @@ class PinnedTargetUiTests(unittest.TestCase):
             ]
             self.assertEqual(remaining_hints, [])
             self.assertTrue(pinned_bar.add_button.isVisible())
+            controller.source_target_bar.presets_dialog.close()
             self._dispose(controller)
 
     def test_pin_unpin_reorder_and_clear_persist_across_restart_including_single_and_empty(self) -> None:
@@ -613,6 +616,7 @@ class PinnedTargetUiTests(unittest.TestCase):
             controller.pin_target_path(f"E:/Workspace/Project/Art/Folder_{idx}_SequenceFrames")
         controller.resize(controller.minimumSize())
         controller.show()
+        controller.source_target_bar.presets_dialog.show()
         self.app.processEvents()
 
         flow_area = controller.source_target_bar.pinned_target_bar.flow_area
@@ -629,6 +633,7 @@ class PinnedTargetUiTests(unittest.TestCase):
             if button.width() + 2 < hint.width() or button.height() + 2 < hint.height():
                 clipped.append(f"{button.text()}({button.width()}×{button.height()} < {hint.width()}×{hint.height()})")
         self.assertFalse(clipped, f"换行后按钮文字被截断: {clipped}")
+        controller.source_target_bar.presets_dialog.close()
         self._dispose(controller)
 
     @classmethod

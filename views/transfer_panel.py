@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QTime, Signal
+from PySide6.QtCore import QTime, Qt, Signal
 from PySide6.QtGui import QColor, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -17,6 +17,7 @@ class TransferPanel(QWidget):
     transfer_requested = Signal()
     cancel_requested = Signal()
     clear_selection_requested = Signal()
+    backup_settings_requested = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -35,6 +36,12 @@ class TransferPanel(QWidget):
         self.selection_label.setProperty("selectionSummary", True)
         self.status_label = QLabel("")
         self.status_label.setProperty("secondaryText", True)
+        # Stage 3-3：备份开关状态从顶部挪到底部主操作栏，点击即可打开备份设置弹窗
+        self.backup_status_button = QPushButton("● 备份:开")
+        self.backup_status_button.setProperty("backupStatusButton", True)
+        self.backup_status_button.setProperty("backupEnabled", True)
+        self.backup_status_button.setCursor(Qt.PointingHandCursor)
+        self.backup_status_button.setToolTip("覆盖前自动备份 SVN 旧文件：已开启（点击调整备份设置）")
         self.details_button = QPushButton("详情")
         self.details_button.setCheckable(True)
         self.clear_button = QPushButton("清空选择")
@@ -47,6 +54,7 @@ class TransferPanel(QWidget):
         summary_row.addWidget(self.selection_label)
         summary_row.addSpacing(10)
         summary_row.addWidget(self.status_label, 1)
+        summary_row.addWidget(self.backup_status_button)
         summary_row.addWidget(self.details_button)
         summary_row.addWidget(self.cancel_button)
         summary_row.addWidget(self.clear_button)
@@ -67,6 +75,7 @@ class TransferPanel(QWidget):
         self.transfer_button.clicked.connect(self.transfer_requested.emit)
         self.cancel_button.clicked.connect(self.cancel_requested.emit)
         self.clear_button.clicked.connect(self.clear_selection_requested.emit)
+        self.backup_status_button.clicked.connect(self.backup_settings_requested.emit)
         self.details_button.toggled.connect(self.log.setVisible)
 
     def set_selection_summary(self, action_count: int, file_count: int, size_bytes: int) -> None:
@@ -93,6 +102,18 @@ class TransferPanel(QWidget):
     def set_ui_mode(self, enabled: bool) -> None:
         """切换动作 / UI 资源模式：只影响选择摘要里的单位文字。"""
         self._group_unit = "资源" if enabled else "动作"
+
+    def set_backup_status(self, enabled: bool, backup_dir: str = "") -> None:
+        """刷新底部主栏里的「● 备份:开/关」状态指示与悬停路径提示。"""
+        self.backup_status_button.setText("● 备份:开" if enabled else "○ 备份:关")
+        self.backup_status_button.setProperty("backupEnabled", bool(enabled))
+        self.backup_status_button.style().unpolish(self.backup_status_button)
+        self.backup_status_button.style().polish(self.backup_status_button)
+        if enabled:
+            dir_text = backup_dir or "（未设置目录）"
+            self.backup_status_button.setToolTip(f"覆盖前自动备份已开启\n备份目录: {dir_text}\n点击调整备份设置")
+        else:
+            self.backup_status_button.setToolTip("覆盖前自动备份已关闭（点击可重新开启）")
 
     def append_log(self, message: str, level: str | None = None) -> None:
         timestamp = QTime.currentTime().toString("HH:mm:ss")
