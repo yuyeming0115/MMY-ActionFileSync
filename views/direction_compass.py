@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QGridLayout, QPushButton, QSizePolicy, QWidget
+from PySide6.QtWidgets import QGridLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
-# 罗盘固定槽位：四角 + 四边中点，中央留空给角色精灵；对齐方式让按钮贴画布外缘。
+# 罗盘固定槽位：四角 + 四边中点，中央留空给角色精灵；对齐方式让按钮文字贴画布外缘。
 COMPASS_SLOTS: tuple[tuple[int, int, str, Qt.Alignment], ...] = (
     (0, 0, "NW", Qt.AlignLeft | Qt.AlignTop),
     (0, 1, "N", Qt.AlignTop | Qt.AlignHCenter),
@@ -52,10 +52,84 @@ class CompassButton(QPushButton):
         painter.drawEllipse(QPointF(self.width() - 5.0, 5.0), 2.5, 2.5)
 
 
-class DirectionCompass(QWidget):
-    """预览画布上的八方向罗盘覆盖层。
+class _CompassCell(QWidget):
+    """九宫格里的一个朝向热区：把点击范围扩大到整格，文字按钮仍在原边缘位置。"""
 
-    覆盖层自身对鼠标透明（不挡画布拖放），只有 8 个方向按钮接收点击；
+    def __init__(self, button: CompassButton, alignment: Qt.Alignment, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.button = button
+        self._hovered = False
+        self._pressed = False
+        # 用 ID 选择器把透明底色限定在格子自身，避免覆盖子控件 CompassButton 的金色样式
+        self.setObjectName("compassCell")
+        self.setStyleSheet("#compassCell { background: transparent; }")
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(0)
+        layout.addWidget(button, 0, alignment)
+
+    def _can_trigger(self) -> bool:
+        return (not self.button.isHidden()) and self.button.isEnabled()
+
+    def sync_state(self) -> None:
+        """同步格子的悬停光标与提示文案；方向不可用或隐藏时恢复穿透。"""
+        if self._can_trigger():
+            self.setCursor(Qt.PointingHandCursor)
+            self.setToolTip(self.button.toolTip())
+        else:
+            self._hovered = False
+            self._pressed = False
+            self.unsetCursor()
+            self.setToolTip(self.button.toolTip() if not self.button.isHidden() else "")
+        self.update()
+
+    def enterEvent(self, event) -> None:  # type: ignore[override]
+        if self._can_trigger():
+            self._hovered = True
+            self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # type: ignore[override]
+        if self._hovered or self._pressed:
+            self._hovered = False
+            self._pressed = False
+            self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:  # type: ignore[override]
+        if event.button() == Qt.LeftButton and self._can_trigger():
+            self._pressed = True
+            event.accept()
+            return
+        event.ignore()
+
+    def mouseReleaseEvent(self, event) -> None:  # type: ignore[override]
+        if self._pressed and event.button() == Qt.LeftButton:
+            self._pressed = False
+            if self._can_trigger() and self.rect().contains(event.position().toPoint()):
+                self.button.click()
+            event.accept()
+            return
+        event.ignore()
+
+    def paintEvent(self, event) -> None:  # type: ignore[override]
+        # 平常完全透明不遮挡角色；只有鼠标移入可用格子时才画极淡的金色热区提示
+        if self._hovered and self._can_trigger():
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.Antialiasing, True)
+            painter.setPen(QPen(QColor(212, 175, 55, 70), 1))
+            painter.setBrush(QColor(212, 175, 55, 24))
+            painter.drawRoundedRect(self.rect().adjusted(2, 2, -2, -2), 6, 6)
+        super().paintEvent(event)
+
+
+class DirectionCompass(QWidget):
+    """预览画布上的八方向罗盘覆盖层（九宫格均分点击区域）。
+
+    覆盖层自身对鼠标透明（不挡画布拖放），周围 8 个格子把点击热区扩大到
+    各自对应的 1/3 × 1/3 区域，中间格子留给画布拖放与角色展示；
     点击只发出意图信号，跳转与预览刷新由左侧清单驱动（清单是唯一真相源）。
     """
 
@@ -80,18 +154,27 @@ class DirectionCompass(QWidget):
         self._context_valid = False
 
         layout = QGridLayout(self)
-        layout.setContentsMargins(4, 4, 4, 4)
-        layout.setSpacing(4)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        for index in range(3):
+            layout.setRowStretch(index, 1)
+            layout.setColumnStretch(index, 1)
+
         self._buttons: dict[str, CompassButton] = {}
+        self._cells: dict[str, _CompassCell] = {}
         for row, column, direction, alignment in COMPASS_SLOTS:
             button = CompassButton(direction)
             button.clicked.connect(
                 lambda checked=False, b=button, d=direction: self.direction_clicked.emit(d) if b.isEnabled() else None
             )
-            layout.addWidget(button, row, column, alignment)
+            cell = _CompassCell(button, alignment)
+            layout.addWidget(cell, row, column)
             self._buttons[direction] = button
+            self._cells[direction] = cell
         center = QWidget()
-        center.setStyleSheet("background:transparent;")
+        center.setObjectName("compassCenter")
+        center.setStyleSheet("#compassCenter { background: transparent; }")
+        center.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         layout.addWidget(center, 1, 1)
         self.hide()
 
@@ -101,6 +184,9 @@ class DirectionCompass(QWidget):
 
     def button_for(self, direction: str) -> CompassButton | None:
         return self._buttons.get(direction.upper())
+
+    def cell_for(self, direction: str) -> _CompassCell | None:
+        return self._cells.get(direction.upper())
 
     def set_user_visible(self, visible: bool) -> None:
         """用户显示开关（持久化设置），与上下文有效性共同决定罗盘是否显示。"""
@@ -130,8 +216,10 @@ class DirectionCompass(QWidget):
         name_by_fold = {d.casefold(): d for d in direction_status}
         for slot, button in self._buttons.items():
             fold = slot.casefold()
+            cell = self._cells[slot]
             if fold not in known_fold:
                 button.hide()
+                cell.sync_state()
                 continue
             status = status_by_fold.get(fold)
             available = status is not None
@@ -143,6 +231,7 @@ class DirectionCompass(QWidget):
                 button.setToolTip(f"预览 {name_by_fold[fold]}/{action_name}")
             else:
                 button.setToolTip(f"{slot} 朝向下没有同名动作「{action_name}」")
+            cell.sync_state()
         self._context_valid = bool(current_direction and action_name and direction_status)
         self._update_visibility()
 

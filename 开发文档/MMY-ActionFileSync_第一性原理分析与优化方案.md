@@ -196,8 +196,8 @@
 - [ ] 2-3 拆分 MainController,分几次小提交:
   - [x] 2-3a 目标目录防错 → `controllers/target_guard.py`
   - [x] 2-3b 传输协调(SVN 检查、确认窗口、备份/传输进度回调)→ `controllers/transfer_coordinator.py`
-  - [ ] 2-3c 扫描协调(刷新对比、扫描完成处理、预览加载)→ `controllers/scan_coordinator.py`
-  - [ ] 2-3d 常用目录与最近目录 → `controllers/path_presets.py`
+  - [x] 2-3c 扫描协调(刷新对比、扫描完成处理、预览加载)→ `controllers/scan_coordinator.py`
+  - [x] 2-3d 常用目录与最近目录 → `controllers/path_presets.py`（含 `controllers/backup_settings.py`）
   - [ ] 2-3e 控制器改为「组合窗口」而不是「继承窗口」
 
 ## 七、待核实事项

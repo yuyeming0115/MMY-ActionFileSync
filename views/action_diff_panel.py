@@ -217,7 +217,8 @@ class ActionDiffPanel(QWidget):
         header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(2, QHeaderView.Interactive)
-        header.setSectionResizeMode(3, QHeaderView.Stretch)
+        # 动作/文件列也设为 Interactive，避免 Stretch 导致自己不能拖、拖右侧列时反向挤压动作列
+        header.setSectionResizeMode(3, QHeaderView.Interactive)
         # 状态 / 变化 / 大小：以前是「按内容自动宽度」，用户拖不动。
         # 现在改成可以拖（Interactive），扫描完后再按内容自动加宽一次（见 _fit_text_columns）
         header.setSectionResizeMode(4, QHeaderView.Interactive)
@@ -226,6 +227,10 @@ class ActionDiffPanel(QWidget):
         # 表头右键菜单：一键按内容调整列宽
         install_header_menu(header, [("自动调整列宽", self._fit_text_columns)])
         self.view.setColumnWidth(2, 80)
+        self.view.setColumnWidth(3, 130)
+        self.view.setColumnWidth(4, 82)
+        self.view.setColumnWidth(5, 72)
+        self.view.setColumnWidth(6, 86)
         # 按当前模式设置表头文字，并隐藏复制箭头列（见 _apply_headers）
         self._apply_headers()
 
@@ -1080,8 +1085,8 @@ class ActionDiffPanel(QWidget):
         self.view.setColumnHidden(1, True)
 
     def _fit_text_columns(self) -> None:
-        """朝向/目录、状态、变化、大小这几列：文字显示不全时，加宽到刚好放得下。"""
-        for column in (2, 4, 5, 6):
+        """朝向/目录、动作/文件、状态、变化、大小这几列：文字显示不全时，加宽到刚好放得下。"""
+        for column in (2, 3, 4, 5, 6):
             texts = []
             for row in range(self.model.rowCount()):
                 item = self.model.item(row, column)

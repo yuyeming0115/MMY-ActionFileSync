@@ -338,6 +338,47 @@ class UiWorkflowTests(unittest.TestCase):
         self.assertEqual(received, ["N"])
         self._dispose(widget)
 
+    def test_compass_nine_grid_cell_click_outside_text_switches_direction(self) -> None:
+        """九宫格罗盘：点击方向格子的空白区域也能切换朝向，中央格和隐藏方向不拦截。"""
+        widget = SinglePreviewWidget("来源｜新动作", "source")
+        widget.set_direction_context("NW", "attack", {"NW": "same", "N": "same"}, {"NW", "N"})
+        widget.resize(420, 480)
+        widget.show()
+        self.app.processEvents()
+
+        n_cell = widget.compass.cell_for("N")
+        n_button = widget.compass.button_for("N")
+        self.assertIsNotNone(n_cell)
+        self.assertIsNotNone(n_button)
+        # 在顶部中格的左下角空白处点击（远离中间的 "N" 文字按钮）
+        blank_local = n_cell.rect().bottomLeft() + QPoint(10, -10)
+        self.assertFalse(n_button.geometry().contains(blank_local))
+
+        received: list[str] = []
+        widget.direction_clicked.connect(received.append)
+        QTest.mouseClick(
+            widget.windowHandle(),
+            Qt.LeftButton,
+            Qt.NoModifier,
+            widget.mapFromGlobal(n_cell.mapToGlobal(blank_local)),
+        )
+        self.assertEqual(received, ["N"])
+
+        # 点击中央格子与未启用的 E 格子都不应触发朝向切换
+        received.clear()
+        center_pos = widget.mapFromGlobal(widget.compass.mapToGlobal(widget.compass.rect().center()))
+        QTest.mouseClick(widget.windowHandle(), Qt.LeftButton, Qt.NoModifier, center_pos)
+        e_cell = widget.compass.cell_for("E")
+        self.assertIsNotNone(e_cell)
+        QTest.mouseClick(
+            widget.windowHandle(),
+            Qt.LeftButton,
+            Qt.NoModifier,
+            widget.mapFromGlobal(e_cell.mapToGlobal(e_cell.rect().center())),
+        )
+        self.assertEqual(received, [])
+        self._dispose(widget)
+
     def test_compass_checked_button_paints_gold_background(self) -> None:
         """真实渲染测试：当前方向按钮的金色底必须真的画出来。
 
@@ -724,7 +765,7 @@ class UiWorkflowTests(unittest.TestCase):
         settings.remove("transferPreview/columnWidths")
 
     def test_action_list_status_column_can_be_dragged_wider(self) -> None:
-        """主界面动作清单：朝向、状态、变化、大小列都能用鼠标拖宽。"""
+        """主界面动作清单：朝向、动作、状态、变化、大小列都能用鼠标拖宽，且互不反向挤压。"""
         panel = ActionDiffPanel()
         panel.populate(
             [
@@ -737,11 +778,16 @@ class UiWorkflowTests(unittest.TestCase):
         panel.show()
         self.app.processEvents()
         header = panel.view.header()
-        for column in (2, 4, 5, 6):
+        for column in (2, 3, 4, 5, 6):
             self.assertEqual(header.sectionResizeMode(column), QHeaderView.Interactive)
+        action_before = panel.view.columnWidth(3)
+        action_after = self._drag_header_edge(panel.view, 3, 60)
+        self.assertGreaterEqual(action_after, action_before + 40, f"鼠标拖不动清单「动作」列：拖前 {action_before}px，拖后 {action_after}px")
+
         before = panel.view.columnWidth(4)
         after = self._drag_header_edge(panel.view, 4, 60)
         self.assertGreaterEqual(after, before + 40, f"鼠标拖不动清单「状态」列：拖前 {before}px，拖后 {after}px")
+        self.assertEqual(panel.view.columnWidth(3), action_after, "拖宽「状态」列时不应反向压缩「动作」列")
         self._dispose(panel)
 
     def test_selection_is_stored_once_and_shared(self) -> None:
@@ -806,6 +852,44 @@ class UiWorkflowTests(unittest.TestCase):
         self.assertIsInstance(controller.transfer_coordinator, QObject)
         self.assertIsInstance(controller.transfer_coordinator, TransferCoordinator)
         self.assertIs(controller.transfer_coordinator.thread(), controller.thread())
+        self._dispose(controller)
+
+    def test_scan_coordinator_is_split_out_of_controller(self) -> None:
+        """扫描协调已拆出，清空界面后仍通过宿主读取最新 state。"""
+        from controllers.scan_coordinator import ScanCoordinator
+
+        controller = MainController()
+        self.assertIsInstance(controller.scan_coordinator, ScanCoordinator)
+        for old_name in ("_on_compare_finished", "_on_preview_finished", "load_previews", "_update_direction_context"):
+            self.assertFalse(hasattr(controller, old_name), f"控制器里还有 {old_name}")
+        controller.clear_all_lists()
+        self.assertFalse(controller.scan_coordinator._is_same_directory())
+        self._dispose(controller)
+
+    def test_scan_coordinator_lives_in_controller_thread(self) -> None:
+        """扫描协调器必须住在主线程，防止扫描/预览回调跑到后台线程导致崩溃。"""
+        from PySide6.QtCore import QObject
+        from controllers.scan_coordinator import ScanCoordinator
+
+        controller = MainController()
+        self.assertIsInstance(controller.scan_coordinator, QObject)
+        self.assertIsInstance(controller.scan_coordinator, ScanCoordinator)
+        self.assertIs(controller.scan_coordinator.thread(), controller.thread())
+        self._dispose(controller)
+
+    def test_path_presets_and_backup_settings_are_split_out_of_controller(self) -> None:
+        """常用/最近目录与备份设置已拆出，清空界面后仍通过宿主读取最新 state。"""
+        from controllers.backup_settings import BackupSettings
+        from controllers.path_presets import PathPresets
+
+        controller = MainController()
+        self.assertIsInstance(controller.path_presets, PathPresets)
+        self.assertIsInstance(controller.backup_settings, BackupSettings)
+        for old_name in ("_restore_recent_paths", "_restore_backup_config", "_open_backup_dir", "toggle_pin_current_target"):
+            self.assertFalse(hasattr(controller, old_name), f"控制器里还有 {old_name}")
+        controller.clear_all_lists()
+        controller.path_presets._refresh_recent_menus()
+        self.assertEqual(controller.state.left_root_path, "")
         self._dispose(controller)
 
     def test_jump_to_action_relaxes_filter_and_selects_row(self) -> None:
