@@ -10,7 +10,16 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from utils.svn_status import check_local_changes, find_svn_executable, normalize_key, parse_status_xml
+from utils.svn_status import (
+    SvnCommitLaunchResult,
+    build_tortoise_commit_command,
+    check_local_changes,
+    find_svn_executable,
+    format_tortoise_command_line,
+    launch_tortoise_commit,
+    normalize_key,
+    parse_status_xml,
+)
 
 SAMPLE_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
 <status>
@@ -126,6 +135,99 @@ class SvnStatusRealWorkingCopyTests(unittest.TestCase):
             skipped = check_local_changes(str(plain))
             self.assertFalse(skipped.available)
             self.assertIn("不在 SVN 工作副本", skipped.note)
+
+
+class TortoiseCommitLaunchTests(unittest.TestCase):
+    def test_build_command_switches_to_utf16_pathfile_when_command_is_long(self) -> None:
+        cmd, pathfile = build_tortoise_commit_command(
+            [r"E:\svn\503094\SE\attack_001.png", r"E:\svn\503094\SE\attack_001.png", r"E:\svn\503094\SE\attack_002.png"],
+            tortoise_path="TortoiseProc.exe",
+        )
+        self.assertIsNone(pathfile)
+        self.assertEqual(cmd[0], "TortoiseProc.exe")
+        self.assertEqual(cmd[1], "/command:commit")
+        self.assertTrue(cmd[2].startswith("/path:"))
+        self.assertEqual(cmd[2].count("*"), 1)
+        self.assertNotIn("/closeonend", " ".join(cmd))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            long_paths = [str(Path(tmp) / f"角色_第{i}帧_超长命名测试资源.png") for i in range(10)]
+            long_cmd, long_pathfile = build_tortoise_commit_command(
+                long_paths,
+                tortoise_path="TortoiseProc.exe",
+                pathfile_dir=tmp,
+                max_inline_chars=60,
+            )
+            self.assertIsNotNone(long_pathfile)
+            assert long_pathfile is not None
+            self.assertEqual(long_cmd[0:2], ["TortoiseProc.exe", "/command:commit"])
+            self.assertEqual(long_cmd[2], f"/pathfile:{long_pathfile}")
+            self.assertEqual(long_cmd[3], "/deletepathfile")
+            raw = Path(long_pathfile).read_bytes()
+            self.assertFalse(raw.startswith((b"\xff\xfe", b"\xfe\xff")))
+            decoded = raw.decode("utf-16-le").splitlines()
+            self.assertEqual(len(decoded), 10)
+            self.assertFalse(decoded[0].startswith("\ufeff"))
+            self.assertTrue(os.path.isabs(decoded[0]))
+
+    def test_format_command_line_quotes_paths_after_colon_for_tortoise(self) -> None:
+        inline_line = format_tortoise_command_line(
+            [
+                r"C:\Program Files\TortoiseSVN\bin\TortoiseProc.exe",
+                "/command:commit",
+                r"/path:E:\my folder\a.png*E:\my folder\b.png",
+            ]
+        )
+        self.assertEqual(
+            inline_line,
+            r'"C:\Program Files\TortoiseSVN\bin\TortoiseProc.exe" /command:commit /path:"E:\my folder\a.png*E:\my folder\b.png"',
+        )
+        self.assertNotIn('"/path:', inline_line)
+
+        pathfile_line = format_tortoise_command_line(
+            [
+                r"C:\Program Files\TortoiseSVN\bin\TortoiseProc.exe",
+                "/command:commit",
+                r"/pathfile:C:\my temp\list.txt",
+                "/deletepathfile",
+            ]
+        )
+        self.assertEqual(
+            pathfile_line,
+            r'"C:\Program Files\TortoiseSVN\bin\TortoiseProc.exe" /command:commit /pathfile:"C:\my temp\list.txt" /deletepathfile',
+        )
+        self.assertNotIn('"/pathfile:', pathfile_line)
+
+    def test_launch_handles_spawn_and_missing_tortoise_fallback(self) -> None:
+        empty_res = launch_tortoise_commit([])
+        self.assertEqual(empty_res.file_count, 0)
+        self.assertFalse(empty_res.launched)
+        self.assertFalse(empty_res.fallback_copied)
+
+        spawned: list[str | list[str]] = []
+        ok_res = launch_tortoise_commit(
+            [r"E:\svn\a.png", r"E:\svn\b.png"],
+            tortoise_path=r"C:\Program Files\TortoiseSVN\bin\TortoiseProc.exe",
+            spawner=lambda cmd: spawned.append(cmd),
+        )
+        self.assertEqual(ok_res.file_count, 2)
+        self.assertTrue(ok_res.launched)
+        self.assertFalse(ok_res.fallback_copied)
+        self.assertEqual(len(spawned), 1)
+        if os.name == "nt":
+            self.assertIsInstance(spawned[0], str)
+            self.assertIn("/command:commit", spawned[0])
+            self.assertIn('/path:"', spawned[0])
+            self.assertNotIn("/closeonend", spawned[0])
+        else:
+            self.assertIsInstance(spawned[0], list)
+            self.assertEqual(spawned[0][1], "/command:commit")
+
+        with patch("utils.svn_status.find_tortoise_proc", return_value=None):
+            fallback_res = launch_tortoise_commit([r"E:\svn\a.png"])
+        self.assertFalse(fallback_res.launched)
+        self.assertTrue(fallback_res.fallback_copied)
+        self.assertEqual(fallback_res.file_count, 1)
 
 
 if __name__ == "__main__":

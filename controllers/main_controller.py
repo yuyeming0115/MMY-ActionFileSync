@@ -94,6 +94,7 @@ class MainController(QObject):
         self.transfer_panel.cancel_requested.connect(self.transfer_coordinator.cancel_transfer)
         self.transfer_panel.clear_selection_requested.connect(self.action_diff_panel.clear_selection)
         self.transfer_panel.backup_settings_requested.connect(self.backup_settings.open_settings_dialog)
+        self.transfer_panel.svn_commit_requested.connect(self.transfer_coordinator.open_svn_commit)
         self.preview_panel.path_dropped.connect(self.path_presets._on_preview_path_dropped)
         self.preview_panel.direction_clicked.connect(self.scan_coordinator._on_compass_direction_clicked)
         self.source_target_bar.target_field.warning_link_clicked.connect(self.target_guard.apply_suggestion)
@@ -288,6 +289,7 @@ class MainController(QObject):
         self.preview_panel.clear_all()
         self.transfer_panel.reset_progress()
         self.transfer_panel.reset_actions()
+        self.transfer_coordinator.clear_last_transferred()
         # 路径清空了，警告也一起清掉
         self.target_guard.update_warning()
 

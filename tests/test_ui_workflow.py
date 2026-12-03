@@ -1528,6 +1528,89 @@ class UiWorkflowTests(unittest.TestCase):
         self.assertTrue(any("多出文件" in t for t in legend_texts))
         self._dispose(panel)
 
+    def test_transfer_completion_shows_svn_commit_button_and_launches_or_copies(self) -> None:
+        """4-1：传输完成后展示「SVN 提交这 N 个文件…」，点击调起 TortoiseSVN 或复制到剪贴板。"""
+        from utils.svn_status import SvnCommitLaunchResult
+
+        settings = create_app_settings()
+        settings.clear()
+        settings.sync()
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            src = root / "src"
+            dst = root / "dst"
+            (src / "SE" / "attack").mkdir(parents=True)
+            (dst / "SE" / "attack").mkdir(parents=True)
+            Image.new("RGBA", (16, 16), "red").save(src / "SE" / "attack" / "a_001.png")
+            Image.new("RGBA", (16, 16), "blue").save(dst / "SE" / "attack" / "a_001.png")
+
+            controller = MainController()
+            try:
+                controller.resize(controller.minimumSize())
+                controller.window.show()
+                controller.on_paths_changed(str(src), str(dst))
+                self._wait_until(
+                    lambda: not controller._scan_in_progress and not controller._active_threads,
+                    timeout=8.0,
+                )
+
+                controller.action_diff_panel.select_changed()
+                controller.source_target_bar.set_backup_config(False, "")
+                controller._start_transfer(sorted(controller.state.selected_file_paths))
+                # 等待传输及随后的自动复扫（全部变为已一致）完全落定，再测按钮与清空逻辑
+                self._wait_until(
+                    lambda: (
+                        not controller._transfer_in_progress
+                        and not controller._scan_in_progress
+                        and not controller._active_threads
+                        and not controller.state.selected_file_paths
+                        and controller.action_diff_panel._auto_relaxed
+                    ),
+                    timeout=8.0,
+                )
+                self.app.processEvents()
+
+                commit_btn = controller.transfer_panel.svn_commit_button
+                self.assertTrue(commit_btn.isVisible())
+                self.assertEqual(commit_btn.text(), "SVN 提交这 1 个文件…")
+
+                clipped: list[str] = []
+                for button in controller.findChildren(QAbstractButton):
+                    if not button.isVisible() or not button.text():
+                        continue
+                    hint = button.sizeHint()
+                    if button.width() + 1 < hint.width() or button.height() + 1 < hint.height():
+                        clipped.append(
+                            f"{button.text()}({button.width()}×{button.height()} < {hint.width()}×{hint.height()})"
+                        )
+                self.assertFalse(clipped, f"含 SVN 提交按钮时 1280×720 存在裁切: {clipped}")
+
+                expected_target = str(dst / "SE" / "attack" / "a_001.png")
+                with patch(
+                    "controllers.transfer_coordinator.launch_tortoise_commit",
+                    return_value=SvnCommitLaunchResult(True, False, "已打开 TortoiseSVN 提交窗口", 1),
+                ) as mock_launch:
+                    commit_btn.click()
+                self.assertEqual(mock_launch.call_count, 1)
+                self.assertEqual([Path(p) for p in mock_launch.call_args.args[0]], [Path(expected_target)])
+
+                # 兜底分支：找不到 TortoiseSVN 时自动把路径写入剪贴板
+                with patch(
+                    "controllers.transfer_coordinator.launch_tortoise_commit",
+                    return_value=SvnCommitLaunchResult(False, True, "未检测到 TortoiseSVN，已复制路径", 1),
+                ):
+                    commit_btn.click()
+                self.assertEqual(Path(QApplication.clipboard().text().strip()), Path(expected_target))
+
+                controller.clear_all_lists()
+                self.assertFalse(commit_btn.isVisible())
+            finally:
+                self._wait_threads_released(controller)
+                controller.settings.clear()
+                controller.settings.sync()
+                self._dispose(controller)
+
     def test_compass_toggle_persists_across_restart(self) -> None:
         settings = create_app_settings()
         settings.clear()

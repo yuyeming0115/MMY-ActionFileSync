@@ -18,6 +18,7 @@ class TransferPanel(QWidget):
     cancel_requested = Signal()
     clear_selection_requested = Signal()
     backup_settings_requested = Signal()
+    svn_commit_requested = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -48,6 +49,12 @@ class TransferPanel(QWidget):
         self.clear_button.setEnabled(False)
         self.cancel_button = QPushButton("取消传输")
         self.cancel_button.setVisible(False)
+        self.svn_commit_button = QPushButton("")
+        self.svn_commit_button.setProperty("svnCommitAction", True)
+        self.svn_commit_button.setVisible(False)
+        self.svn_commit_button.setToolTip(
+            "在 TortoiseSVN 中打开提交窗口（只填好刚传输的文件路径、不会自动提交；未装 TortoiseSVN 时自动复制路径清单）"
+        )
         self.transfer_button = QPushButton("传输预览并开始")
         self.transfer_button.setProperty("primaryAction", True)
         self.transfer_button.setEnabled(False)
@@ -58,6 +65,7 @@ class TransferPanel(QWidget):
         summary_row.addWidget(self.details_button)
         summary_row.addWidget(self.cancel_button)
         summary_row.addWidget(self.clear_button)
+        summary_row.addWidget(self.svn_commit_button)
         summary_row.addWidget(self.transfer_button)
 
         self.total_progress = QProgressBar()
@@ -76,6 +84,7 @@ class TransferPanel(QWidget):
         self.cancel_button.clicked.connect(self.cancel_requested.emit)
         self.clear_button.clicked.connect(self.clear_selection_requested.emit)
         self.backup_status_button.clicked.connect(self.backup_settings_requested.emit)
+        self.svn_commit_button.clicked.connect(self.svn_commit_requested.emit)
         self.details_button.toggled.connect(self.log.setVisible)
 
     def set_selection_summary(self, action_count: int, file_count: int, size_bytes: int) -> None:
@@ -147,6 +156,7 @@ class TransferPanel(QWidget):
         self.total_progress.setVisible(busy)
         self.cancel_button.setVisible(busy)
         if busy:
+            self.clear_commit_ready()
             self.status_label.setText("正在传输")
             self.transfer_button.setText("传输中…")
             self.transfer_button.setEnabled(False)
@@ -191,7 +201,21 @@ class TransferPanel(QWidget):
         self._current_percent = 0
         self.transfer_button.setEnabled(False)
         self.clear_button.setEnabled(False)
+        self.clear_commit_ready()
         self._sync_transfer_tooltip()
+
+    def set_commit_ready(self, file_count: int) -> None:
+        """传输完成后在底部主操作区展示「SVN 提交这 N 个文件…」。"""
+        if file_count <= 0:
+            self.clear_commit_ready()
+            return
+        self.svn_commit_button.setText(f"SVN 提交这 {file_count} 个文件…")
+        self.svn_commit_button.setVisible(True)
+        self.svn_commit_button.setEnabled(True)
+
+    def clear_commit_ready(self) -> None:
+        self.svn_commit_button.setVisible(False)
+        self.svn_commit_button.setText("")
 
     @staticmethod
     def _infer_log_level(message: str) -> str:

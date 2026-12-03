@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, QTimer, Qt, Slot
@@ -20,7 +21,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 from services.backup_service import BackupService
 from models.sync_options import SYNC_MODE_UI
 from utils.cancel_token import CancellationToken
-from utils.svn_status import SvnCheckResult, check_local_changes
+from utils.svn_status import SvnCheckResult, SvnCommitLaunchResult, check_local_changes, launch_tortoise_commit
 from views.transfer_preview_dialog import TransferPreviewDialog
 from workers.transfer_worker import TransferWorker
 
@@ -34,6 +35,9 @@ class TransferCoordinator(QObject):
     def __init__(self, host: "MainController") -> None:
         super().__init__(host)
         self._host = host
+        # 记录本次传输每个源文件对应的目标绝对路径，完成后直接交给 TortoiseSVN 提交窗口
+        self._current_job_targets: dict[str, str] = {}
+        self._last_transferred_targets: list[str] = []
 
     def _check_svn_local_changes(self) -> SvnCheckResult:
         """检查目标目录里有哪些文件在 SVN 有未提交的修改，并把结果写进日志。
@@ -150,6 +154,9 @@ class TransferCoordinator(QObject):
                 QMessageBox.warning(host.window, "备份目录不可用", str(exc))
                 return
         host.transfer_panel.reset_progress()
+        self._current_job_targets = {item.relative_path: item.target_path for item in job.items}
+        self._last_transferred_targets.clear()
+        host.transfer_panel.clear_commit_ready()
         host._backup_aborted = False
         host._backup_aborted_reason = ""
         host._transfer_in_progress = True
@@ -271,6 +278,11 @@ class TransferCoordinator(QObject):
         host = self._host
         if success:
             host._success += 1
+            target_abs = self._current_job_targets.get(relative_path)
+            if not target_abs and host.state.right_root_path:
+                target_abs = str(Path(host.state.right_root_path) / relative_path)
+            if target_abs and target_abs not in self._last_transferred_targets:
+                self._last_transferred_targets.append(target_abs)
         else:
             host._failed += 1
         host.transfer_panel.set_progress(index, host._total_files)
@@ -318,6 +330,25 @@ class TransferCoordinator(QObject):
         host.source_target_bar.set_busy(False)
         host.action_diff_panel.set_controls_enabled(True)
         host.transfer_panel.set_transfer_enabled(True)
+        if success > 0 and self._last_transferred_targets and not host._closing:
+            host.transfer_panel.set_commit_ready(len(self._last_transferred_targets))
+        else:
+            host.transfer_panel.clear_commit_ready()
         # 取消或窗口关闭时不复扫，避免用户等待
         if not was_cancelled and not host._closing:
             QTimer.singleShot(0, host.refresh_compare)
+
+    def clear_last_transferred(self) -> None:
+        """目标切换或界面清空时，清除上一次的可提交文件列表并收起提交按钮。"""
+        self._last_transferred_targets.clear()
+        self._host.transfer_panel.clear_commit_ready()
+
+    def open_svn_commit(self) -> SvnCommitLaunchResult:
+        """用刚传输成功的文件打开 TortoiseSVN 提交窗口（不自动提交；未安装时复制路径）。"""
+        host = self._host
+        result = launch_tortoise_commit(self._last_transferred_targets)
+        if result.fallback_copied and self._last_transferred_targets:
+            QApplication.clipboard().setText("\n".join(self._last_transferred_targets))
+        level = "success" if result.launched else ("info" if result.fallback_copied else "warning")
+        host.transfer_panel.append_log(result.message, level)
+        return result

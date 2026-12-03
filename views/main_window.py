@@ -176,6 +176,10 @@ class MainWindow(QMainWindow):
             QPushButton[primaryAction="true"]:disabled {
                 background: #2A2E33; color: #5A6068; border-color: #3A3F46; font-weight: 600;
             }
+            QPushButton[svnCommitAction="true"] {
+                background: #2e7d32; color: #ffffff; border-color: #2e7d32; font-weight: 600;
+            }
+            QPushButton[svnCommitAction="true"]:hover { background: #256628; }
             QPushButton[segment="true"] { background: transparent; border-color: transparent; padding: 3px 8px; }
             QPushButton[segment="true"]:checked { background: rgba(212,175,55,0.15); color: #D4AF37; border-color: #D4AF37; }
             QPushButton[filterPill="true"] {

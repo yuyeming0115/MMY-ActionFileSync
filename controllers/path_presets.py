@@ -67,6 +67,7 @@ class PathPresets:
         # 用户手动更换目标时，记住其父目录作为目标根，供后续自动匹配递归兜底
         if target_changed:
             host.target_guard.remember_target_root(final_target)
+            host.transfer_coordinator.clear_last_transferred()
 
         host.state.left_root_path = source_path
         host.state.right_root_path = final_target

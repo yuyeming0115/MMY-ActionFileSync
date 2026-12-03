@@ -419,13 +419,17 @@ class ActionDiffPanel(QWidget):
         # 文字放不下的列自动加宽（用户已经拖宽的列不会被缩回去）
         self._fit_text_columns()
         self._sync_view_mode()
-        self.matrix_view.populate(
-            actions,
-            direction_of=self._direction_of,
-            status_filter=self.proxy.status_filter,
-            search_text=self.proxy.search_text,
-            current_action_path=self._current_action_path,
-        )
+        # 只有确实支持矩阵的结构（朝向/动作）才构建矩阵格子，避免上千条图集或 UI 列表多做无效初始化
+        if self._can_use_matrix(actions):
+            self.matrix_view.populate(
+                actions,
+                direction_of=self._direction_of,
+                status_filter=self.proxy.status_filter,
+                search_text=self.proxy.search_text,
+                current_action_path=self._current_action_path,
+            )
+        else:
+            self.matrix_view.reset()
         self._update_visible_label()
         self._restore_current(previous_path)
         self._rebuild_direction_buttons()

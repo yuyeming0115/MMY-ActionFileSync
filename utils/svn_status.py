@@ -14,10 +14,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import locale
 import os
 import shutil
 import subprocess
+import tempfile
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 
@@ -153,3 +155,129 @@ def check_local_changes(target_root: str, *, timeout: float = 15.0, svn_path: st
     except ET.ParseError:
         return SvnCheckResult(available=False, note="无法读取 SVN 的检查结果，已跳过本地修改检查")
     return SvnCheckResult(available=True, changes=changes)
+
+
+_TORTOISE_PROC_PATHS = (
+    r"C:\Program Files\TortoiseSVN\bin\TortoiseProc.exe",
+    r"C:\Program Files (x86)\TortoiseSVN\bin\TortoiseProc.exe",
+)
+
+
+@dataclass(frozen=True)
+class SvnCommitLaunchResult:
+    """打开 TortoiseSVN 提交窗口的结果（绝不自动执行提交）。"""
+
+    launched: bool
+    fallback_copied: bool
+    message: str
+    file_count: int
+
+
+def _dedupe_abs_paths(file_paths: Sequence[str]) -> list[str]:
+    result: list[str] = []
+    seen: set[str] = set()
+    for raw in file_paths:
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        abs_path = os.path.normpath(os.path.abspath(text))
+        key = normalize_key(abs_path)
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(abs_path)
+    return result
+
+
+def find_tortoise_proc() -> str | None:
+    """查找 TortoiseProc.exe；仅在 Windows 下可用，找不到返回 None。"""
+    if os.name != "nt":
+        return None
+    for name in ("TortoiseProc", "TortoiseProc.exe"):
+        found = shutil.which(name)
+        if found:
+            return found
+    for candidate in _TORTOISE_PROC_PATHS:
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def build_tortoise_commit_command(
+    file_paths: Sequence[str],
+    *,
+    tortoise_path: str,
+    pathfile_dir: str | None = None,
+    max_inline_chars: int = 2000,
+) -> tuple[list[str], str | None]:
+    """构造 TortoiseSVN `/command:commit` 命令行；路径过长时自动改用 `/pathfile:`（UTF-16 LE 无 BOM）。"""
+    paths = _dedupe_abs_paths(file_paths)
+    if not paths:
+        return [], None
+    joined = "*".join(paths)
+    if len(joined) <= max_inline_chars:
+        return [tortoise_path, "/command:commit", f"/path:{joined}"], None
+    # TortoiseSVN 的 /pathfile 要求 UTF-16 LE 无 BOM；若带 BOM 会把首行解析成 "\ufeff..." 并触发 svn_dirent_is_absolute 断言崩溃
+    fd, temp_path = tempfile.mkstemp(prefix="mmy_svn_commit_", suffix=".txt", dir=pathfile_dir)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(("\n".join(paths)).encode("utf-16-le"))
+    return [tortoise_path, "/command:commit", f"/pathfile:{temp_path}", "/deletepathfile"], temp_path
+
+
+def format_tortoise_command_line(command: Sequence[str]) -> str:
+    """将命令参数格式化为 TortoiseSVN `CCmdLineParser` 期望的 `/path:"..."` / `/pathfile:"..."` 命令行。"""
+    if not command:
+        return ""
+    parts = [f'"{command[0]}"']
+    for arg in command[1:]:
+        if arg.lower().startswith(("/path:", "/pathfile:")):
+            prefix, value = arg.split(":", 1)
+            clean = value.replace('"', "")
+            if len(clean) > 3 and clean.endswith("\\"):
+                clean = clean.rstrip("\\")
+            parts.append(f'{prefix}:"{clean}"')
+        else:
+            parts.append(arg)
+    return " ".join(parts)
+
+
+def launch_tortoise_commit(
+    file_paths: Sequence[str],
+    *,
+    tortoise_path: str | None = None,
+    spawner=subprocess.Popen,
+) -> SvnCommitLaunchResult:
+    """用刚刚传输的文件清单打开 TortoiseSVN 提交窗口；找不到 TortoiseSVN 时改走剪贴板兜底。"""
+    paths = _dedupe_abs_paths(file_paths)
+    if not paths:
+        return SvnCommitLaunchResult(False, False, "没有可提交的文件路径。", 0)
+    exe = tortoise_path or find_tortoise_proc()
+    if not exe:
+        return SvnCommitLaunchResult(
+            False,
+            True,
+            f"未检测到 TortoiseSVN，已将 {len(paths)} 个文件路径复制到剪贴板。",
+            len(paths),
+        )
+    command, temp_path = build_tortoise_commit_command(paths, tortoise_path=exe)
+    spawn_arg: str | list[str] = format_tortoise_command_line(command) if os.name == "nt" else command
+    try:
+        spawner(spawn_arg)
+    except OSError as exc:
+        if temp_path:
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
+        return SvnCommitLaunchResult(
+            False,
+            True,
+            f"打开 TortoiseSVN 失败（{exc}），已将 {len(paths)} 个文件路径复制到剪贴板。",
+            len(paths),
+        )
+    return SvnCommitLaunchResult(
+        True,
+        False,
+        f"已打开 TortoiseSVN 提交窗口（共 {len(paths)} 个文件，请确认后手动提交）。",
+        len(paths),
+    )
