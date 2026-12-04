@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Sequence
 
 from PySide6.QtCore import QByteArray, QSettings
@@ -24,6 +25,7 @@ from models.sync_options import SYNC_MODE_AUTO, SYNC_MODE_UI, UI_MATCH_FILENAME,
 from utils.app_info import create_app_settings
 from utils.path_matcher import normalize_path
 from utils.pinned_paths import load_pinned_paths, serialize_pinned_paths
+from utils.transfer_history import default_history_path
 from utils.workspace_presets import WorkspacePreset, load_workspace_presets, serialize_workspace_presets
 
 # ---------------- 键名（只在这里写一次） ----------------
@@ -45,6 +47,7 @@ KEY_BACKUP_ENABLED = "transfer/autoBackupEnabled"  # 覆盖前备份开关
 KEY_BACKUP_DIR = "transfer/backupDir"              # 备份目录
 KEY_TRANSFER_PREVIEW_COLUMNS = "transferPreview/columnWidths"  # 传输确认窗口列宽
 KEY_REDUNDANCY_COLUMNS = "redundancyDialog/columnWidths"        # 冗余帧扫描窗口列宽
+KEY_TRANSFER_HISTORY_COLUMNS = "transferHistory/columnWidths"   # 传输历史窗口列宽
 _RECENT_PREFIX = "paths/recent_"        # 最近目录：paths/recent_source、paths/recent_target
 _REDUNDANCY_PREFIX = "redundancy/"      # 冗余帧扫描：directions、keepActions、backupRoot、lastRoot
 
@@ -254,3 +257,10 @@ class AppSettings:
 
     def save_redundancy_text(self, name: str, value: str) -> None:
         self._qs.setValue(f"{_REDUNDANCY_PREFIX}{name}", value)
+
+    # ================= 传输历史 =================
+    def history_file_path(self) -> Path:
+        """返回传输历史 JSON 路径；测试使用临时 IniFormat 时放在同目录，避免污染真实用户记录。"""
+        if self._qs.format() == QSettings.IniFormat and self._qs.fileName():
+            return Path(self._qs.fileName()).parent / "transfer_history.json"
+        return default_history_path()

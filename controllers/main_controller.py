@@ -20,19 +20,30 @@ from controllers.scan_coordinator import ScanCoordinator
 from controllers.target_guard import TargetGuard
 from controllers.transfer_coordinator import TransferCoordinator
 from utils.path_matcher import normalize_path
+from utils.transfer_history import TransferHistoryStore
 from utils.workspace_presets import WorkspacePreset
 from views.main_window import MainWindow
 from views.redundancy_dialog import RedundancyDialog
+from views.transfer_history_dialog import TransferHistoryDialog
 
 
 class MainController(QObject):
     """主控制器：通过组合持有 MainWindow，不再直接继承窗口控件。"""
 
-    def __init__(self, window: MainWindow | None = None) -> None:
+    def __init__(
+        self,
+        window: MainWindow | None = None,
+        history_store: TransferHistoryStore | None = None,
+    ) -> None:
         # 保留 QObject 基类，让工作线程和 Scan/Transfer 协调器仍归属主线程事件循环
         super().__init__()
         self.window = window if window is not None else MainWindow()
         self.window.set_close_guard(self._handle_window_close)
+        self.history_store = (
+            history_store
+            if history_store is not None
+            else TransferHistoryStore(self.settings.history_file_path())
+        )
         # 勾选状态只存一份：AppState 直接用动作清单里的那个仓库
         self.state = AppState(selection=self.action_diff_panel.selection)
         self._hash_cache = HashCache()
@@ -69,6 +80,7 @@ class MainController(QObject):
         self.source_target_bar.cancel_requested.connect(self.scan_coordinator.cancel_scan)
         self.source_target_bar.clear_requested.connect(self.clear_all_lists)
         self.source_target_bar.redundancy_scan_requested.connect(self.open_redundancy_scan)
+        self.source_target_bar.transfer_history_requested.connect(self.open_transfer_history)
         self.source_target_bar.pinned_target_selected.connect(self.switch_to_pinned_target)
         self.source_target_bar.pin_current_target_requested.connect(self.path_presets.toggle_pin_current_target)
         self.source_target_bar.add_pinned_target_requested.connect(self.path_presets.add_pinned_target)
@@ -249,6 +261,26 @@ class MainController(QObject):
         scanned_root = normalize_path(dialog.scanned_root())
         if dialog.moved_anything and scanned_root and scanned_root == normalize_path(self.state.left_root_path):
             self.refresh_compare()
+
+    def open_transfer_history(self) -> None:
+        """打开传输历史与一键回滚窗口；若回滚命中当前目标目录则清除提交列表并刷新对比。"""
+        if self._scan_in_progress or self._transfer_in_progress:
+            return
+        dialog = TransferHistoryDialog(
+            history_store=self.history_store,
+            current_target_root=self.state.right_root_path or "",
+            parent=self.window,
+        )
+        try:
+            dialog.exec()
+            rolled_back_targets = set(dialog.rolled_back_targets)
+        finally:
+            dialog.deleteLater()
+        if rolled_back_targets:
+            self.transfer_panel.append_log("已完成传输历史回滚。", "success")
+            if normalize_path(self.state.right_root_path) in rolled_back_targets:
+                self.transfer_coordinator.clear_last_transferred()
+                self.refresh_compare()
 
     def refresh_compare(self) -> None:
         """保留旧的控制器入口，实际扫描刷新交给扫描协调器。"""

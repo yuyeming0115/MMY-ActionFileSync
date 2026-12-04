@@ -12,16 +12,20 @@
 
 from __future__ import annotations
 
+import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, QTimer, Qt, Slot
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
+from models.sync_options import SYNC_MODE_AUTO, SYNC_MODE_UI
 from services.backup_service import BackupService
-from models.sync_options import SYNC_MODE_UI
 from utils.cancel_token import CancellationToken
+from utils.path_matcher import normalize_path
 from utils.svn_status import SvnCheckResult, SvnCommitLaunchResult, check_local_changes, launch_tortoise_commit
+from utils.transfer_history import TransferHistoryEntry
 from views.transfer_preview_dialog import TransferPreviewDialog
 from workers.transfer_worker import TransferWorker
 
@@ -37,6 +41,15 @@ class TransferCoordinator(QObject):
         self._host = host
         # 记录本次传输每个源文件对应的目标绝对路径，完成后直接交给 TortoiseSVN 提交窗口
         self._current_job_targets: dict[str, str] = {}
+        self._current_job_items: dict[str, tuple[str, bool, int]] = {}
+        self._current_backup_zip: str = ""
+        self._current_overwritten_rel: list[str] = []
+        self._current_added_rel: list[str] = []
+        self._current_failed_rel: list[str] = []
+        self._current_transferred_bytes: int = 0
+        self._current_left_root: str = ""
+        self._current_right_root: str = ""
+        self._current_mode: str = SYNC_MODE_AUTO
         self._last_transferred_targets: list[str] = []
 
     def _check_svn_local_changes(self) -> SvnCheckResult:
@@ -155,6 +168,24 @@ class TransferCoordinator(QObject):
                 return
         host.transfer_panel.reset_progress()
         self._current_job_targets = {item.relative_path: item.target_path for item in job.items}
+        self._current_job_items = {}
+        for item in job.items:
+            target_rel = (item.effective_target_relative_path or item.relative_path).replace("\\", "/")
+            existed = Path(item.target_path).is_file()
+            try:
+                src_path = Path(item.source_path)
+                file_size = src_path.stat().st_size if src_path.is_file() else 0
+            except OSError:
+                file_size = 0
+            self._current_job_items[item.relative_path] = (target_rel, existed, file_size)
+        self._current_backup_zip = ""
+        self._current_overwritten_rel = []
+        self._current_added_rel = []
+        self._current_failed_rel = []
+        self._current_transferred_bytes = 0
+        self._current_left_root = normalize_path(host.state.left_root_path)
+        self._current_right_root = normalize_path(host.state.right_root_path)
+        self._current_mode = host.state.sync_options.mode
         self._last_transferred_targets.clear()
         host.transfer_panel.clear_commit_ready()
         host._backup_aborted = False
@@ -230,6 +261,8 @@ class TransferCoordinator(QObject):
     ) -> None:
         """记录备份完成信息。"""
         if created:
+            if zip_path:
+                self._current_backup_zip = normalize_path(zip_path)
             self._host.transfer_panel.append_log(
                 f"传输前备份完成：{file_count} 个旧文件 ({self._host._format_size(total_bytes)}) -> {zip_path}",
                 "success",
@@ -276,8 +309,18 @@ class TransferCoordinator(QObject):
     def _on_file_finished(self, index: int, relative_path: str, success: bool) -> None:
         """记录单个文件完成结果并更新统计。"""
         host = self._host
+        item_info = self._current_job_items.get(relative_path)
+        target_rel = item_info[0] if item_info else relative_path.replace("\\", "/")
+        existed = item_info[1] if item_info else False
+        file_size = item_info[2] if item_info else 0
         if success:
             host._success += 1
+            self._current_transferred_bytes += file_size
+            if existed:
+                if target_rel not in self._current_overwritten_rel:
+                    self._current_overwritten_rel.append(target_rel)
+            elif target_rel not in self._current_added_rel:
+                self._current_added_rel.append(target_rel)
             target_abs = self._current_job_targets.get(relative_path)
             if not target_abs and host.state.right_root_path:
                 target_abs = str(Path(host.state.right_root_path) / relative_path)
@@ -285,6 +328,8 @@ class TransferCoordinator(QObject):
                 self._last_transferred_targets.append(target_abs)
         else:
             host._failed += 1
+            if target_rel not in self._current_failed_rel:
+                self._current_failed_rel.append(target_rel)
         host.transfer_panel.set_progress(index, host._total_files)
         host.transfer_panel.set_stats(host._success, host._failed, host._skipped)
         host.transfer_panel.append_log(
@@ -330,6 +375,8 @@ class TransferCoordinator(QObject):
         host.source_target_bar.set_busy(False)
         host.action_diff_panel.set_controls_enabled(True)
         host.transfer_panel.set_transfer_enabled(True)
+        if success > 0 or failed > 0:
+            self._record_transfer_history(skipped=skipped)
         if success > 0 and self._last_transferred_targets and not host._closing:
             host.transfer_panel.set_commit_ready(len(self._last_transferred_targets))
         else:
@@ -337,6 +384,29 @@ class TransferCoordinator(QObject):
         # 取消或窗口关闭时不复扫，避免用户等待
         if not was_cancelled and not host._closing:
             QTimer.singleShot(0, host.refresh_compare)
+
+    def _record_transfer_history(self, *, skipped: int) -> None:
+        """将本次实际传输结果写入本地历史记录；写盘失败只记日志，不阻塞收尾。"""
+        host = self._host
+        if not self._current_right_root:
+            return
+        entry = TransferHistoryEntry(
+            entry_id=uuid.uuid4().hex[:12],
+            timestamp=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            mode=self._current_mode or SYNC_MODE_AUTO,
+            left_root=self._current_left_root,
+            right_root=self._current_right_root,
+            backup_zip=self._current_backup_zip,
+            overwritten_files=tuple(self._current_overwritten_rel),
+            added_files=tuple(self._current_added_rel),
+            failed_files=tuple(self._current_failed_rel),
+            skipped_count=skipped,
+            total_bytes=self._current_transferred_bytes,
+        )
+        try:
+            host.history_store.append(entry)
+        except OSError as exc:
+            host.transfer_panel.append_log(f"保存传输历史失败（不影响已复制的文件）：{exc}", "warning")
 
     def clear_last_transferred(self) -> None:
         """目标切换或界面清空时，清除上一次的可提交文件列表并收起提交按钮。"""

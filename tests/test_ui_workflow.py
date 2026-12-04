@@ -28,6 +28,7 @@ if HAS_QT:
     from views.main_window import MainWindow
     from views.preview_panel import PreviewPanel, SinglePreviewWidget
     from views.redundancy_dialog import RedundancyDialog
+    from views.transfer_history_dialog import TransferHistoryDialog
     from views.transfer_panel import TransferPanel
     from views.transfer_preview_dialog import TransferPreviewDialog
 
@@ -564,7 +565,7 @@ class UiWorkflowTests(unittest.TestCase):
         window = MainWindow()
         bar = window.source_target_bar
         menu_texts = [action.text() for action in bar.tools_menu.actions() if not action.isSeparator()]
-        self.assertEqual(menu_texts, ["冗余帧扫描", "打开备份目录", "清空界面"])
+        self.assertEqual(menu_texts, ["冗余帧扫描", "传输历史", "打开备份目录", "清空界面"])
 
         # 顶部不再有单独的「清空」「冗余帧扫描」按钮
         top_texts = {button.text() for button in bar.findChildren(QAbstractButton)}
@@ -577,17 +578,20 @@ class UiWorkflowTests(unittest.TestCase):
         # 点菜单项，发出的信号和以前点按钮一样
         received: list[str] = []
         bar.redundancy_scan_requested.connect(lambda: received.append("scan"))
+        bar.transfer_history_requested.connect(lambda: received.append("history"))
         bar.open_backup_dir_requested.connect(lambda _path: received.append("open"))
         bar.clear_requested.connect(lambda: received.append("clear"))
         bar.redundancy_action.trigger()
+        bar.transfer_history_action.trigger()
         bar.open_backup_dir_action.trigger()
         bar.clear_action.trigger()
-        self.assertEqual(received, ["scan", "open", "clear"])
+        self.assertEqual(received, ["scan", "history", "open", "clear"])
 
-        # 扫描/传输进行中：不能清空、不能冗余扫描；打开备份目录不受影响
+        # 扫描/传输进行中：不能清空、不能冗余扫描、不能打开传输历史；打开备份目录不受影响
         bar.set_busy(True)
         self.assertFalse(bar.clear_action.isEnabled())
         self.assertFalse(bar.redundancy_action.isEnabled())
+        self.assertFalse(bar.transfer_history_action.isEnabled())
         self.assertTrue(bar.open_backup_dir_action.isEnabled())
         bar.set_busy(False)
         self._dispose(window)
@@ -1547,6 +1551,7 @@ class UiWorkflowTests(unittest.TestCase):
 
             controller = MainController()
             try:
+                controller.history_store.clear()
                 controller.resize(controller.minimumSize())
                 controller.window.show()
                 controller.on_paths_changed(str(src), str(dst))
@@ -1605,6 +1610,112 @@ class UiWorkflowTests(unittest.TestCase):
 
                 controller.clear_all_lists()
                 self.assertFalse(commit_btn.isVisible())
+            finally:
+                self._wait_threads_released(controller)
+                controller.settings.clear()
+                controller.settings.sync()
+                self._dispose(controller)
+
+    def test_transfer_records_history_and_dialog_rolls_back_to_original_files(self) -> None:
+        """4-2：传输完成写入历史并保留备份 zip，打开历史弹窗可无裁切展示并一键回滚。"""
+        settings = create_app_settings()
+        settings.clear()
+        settings.sync()
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            src = root / "src"
+            dst = root / "dst"
+            backup_dir = root / "backups"
+            (src / "SE" / "attack").mkdir(parents=True)
+            (dst / "SE" / "attack").mkdir(parents=True)
+
+            old_target_file = dst / "SE" / "attack" / "a_001.png"
+            Image.new("RGBA", (16, 16), "blue").save(old_target_file)
+            old_bytes = old_target_file.read_bytes()
+
+            Image.new("RGBA", (16, 16), "red").save(src / "SE" / "attack" / "a_001.png")
+            Image.new("RGBA", (16, 16), "green").save(src / "SE" / "attack" / "a_002.png")
+            new_bytes = (src / "SE" / "attack" / "a_001.png").read_bytes()
+
+            controller = MainController()
+            try:
+                controller.history_store.clear()
+                controller.resize(controller.minimumSize())
+                controller.window.show()
+                controller.source_target_bar.set_backup_config(True, str(backup_dir))
+                controller.on_paths_changed(str(src), str(dst))
+                self._wait_until(
+                    lambda: not controller._scan_in_progress and not controller._active_threads,
+                    timeout=8.0,
+                )
+
+                controller.action_diff_panel.select_visible()
+                controller._start_transfer(sorted(controller.state.selected_file_paths))
+                self._wait_until(
+                    lambda: (
+                        not controller._transfer_in_progress
+                        and not controller._scan_in_progress
+                        and not controller._active_threads
+                        and not controller.state.selected_file_paths
+                        and controller.action_diff_panel._auto_relaxed
+                    ),
+                    timeout=8.0,
+                )
+                self.app.processEvents()
+
+                self.assertEqual(old_target_file.read_bytes(), new_bytes)
+                self.assertTrue((dst / "SE" / "attack" / "a_002.png").is_file())
+
+                entries = controller.history_store.load()
+                self.assertEqual(len(entries), 1)
+                entry = entries[0]
+                self.assertEqual(entry.overwritten_files, ("SE/attack/a_001.png",))
+                self.assertEqual(entry.added_files, ("SE/attack/a_002.png",))
+                self.assertTrue(Path(entry.backup_zip).is_file())
+
+                dialog = TransferHistoryDialog(
+                    history_store=controller.history_store,
+                    current_target_root=str(dst),
+                    parent=controller.window,
+                )
+                try:
+                    dialog.resize(dialog.minimumSize())
+                    dialog.show()
+                    self.app.processEvents()
+
+                    self.assertEqual(dialog.history_tree.topLevelItemCount(), 1)
+                    self.assertEqual(dialog.files_tree.topLevelItemCount(), 2)
+                    self.assertTrue(dialog.rollback_button.isEnabled())
+                    self.assertTrue(dialog.remove_added_checkbox.isVisible())
+                    self.assertFalse(dialog.remove_added_checkbox.isChecked())
+
+                    clipped: list[str] = []
+                    for button in dialog.findChildren(QAbstractButton):
+                        if not button.isVisible() or not button.text():
+                            continue
+                        hint = button.sizeHint()
+                        if button.width() + 1 < hint.width() or button.height() + 1 < hint.height():
+                            clipped.append(
+                                f"{button.text()}({button.width()}×{button.height()} < {hint.width()}×{hint.height()})"
+                            )
+                    self.assertFalse(clipped, f"传输历史弹窗在最小尺寸下存在按钮裁切: {clipped}")
+
+                    dialog.remove_added_checkbox.setChecked(True)
+                    with patch(
+                        "views.transfer_history_dialog.QMessageBox.question",
+                        return_value=QMessageBox.Yes,
+                    ), patch("views.transfer_history_dialog.QMessageBox.information"):
+                        dialog.rollback_button.click()
+
+                    self.assertEqual(old_target_file.read_bytes(), old_bytes)
+                    self.assertFalse((dst / "SE" / "attack" / "a_002.png").exists())
+                    self.assertTrue(Path(entry.backup_zip).is_file())
+                    self.assertIn(normalize_path(str(dst)), dialog.rolled_back_targets)
+                    updated_entries = controller.history_store.load()
+                    self.assertTrue(bool(updated_entries[0].rolled_back_at))
+                finally:
+                    self._dispose(dialog)
             finally:
                 self._wait_threads_released(controller)
                 controller.settings.clear()

@@ -725,6 +725,7 @@ class SourceTargetBar(QWidget):
     cancel_requested = Signal()
     clear_requested = Signal()
     redundancy_scan_requested = Signal()
+    transfer_history_requested = Signal()
     pinned_target_selected = Signal(str)
     pin_current_target_requested = Signal()
     add_pinned_target_requested = Signal()
@@ -792,11 +793,14 @@ class SourceTargetBar(QWidget):
         self.tools_menu = QMenu(self)
         self.redundancy_action = QAction("冗余帧扫描", self)
         self.redundancy_action.setToolTip("扫描目录里多余朝向的冗余动作帧，确认后整体移动到备份目录")
+        self.transfer_history_action = QAction("传输历史", self)
+        self.transfer_history_action.setToolTip("查看历次传输清单与对应备份 zip，并支持按记录一键回滚")
         self.open_backup_dir_action = QAction("打开备份目录", self)
         self.open_backup_dir_action.setToolTip("在文件管理器中打开覆盖前备份 zip 所在的目录")
         self.clear_action = QAction("清空界面", self)
         self.clear_action.setToolTip("清空来源、目标和清单显示；不会忘记最近目录、常用目录和备份设置")
         self.tools_menu.addAction(self.redundancy_action)
+        self.tools_menu.addAction(self.transfer_history_action)
         self.tools_menu.addAction(self.open_backup_dir_action)
         self.tools_menu.addSeparator()
         self.tools_menu.addAction(self.clear_action)
@@ -805,7 +809,7 @@ class SourceTargetBar(QWidget):
         self.tools_button.setText("工具")
         self.tools_button.setMenu(self.tools_menu)
         self.tools_button.setPopupMode(QToolButton.InstantPopup)
-        self.tools_button.setToolTip("冗余帧扫描、打开备份目录、清空界面")
+        self.tools_button.setToolTip("冗余帧扫描、传输历史、打开备份目录、清空界面")
         self.tools_button.setAccessibleName("工具菜单")
 
         toolbar.addWidget(self.mode_auto_button)
@@ -857,6 +861,7 @@ class SourceTargetBar(QWidget):
         self.cancel_button.clicked.connect(self.cancel_requested.emit)
         self.clear_action.triggered.connect(lambda _checked=False: self.clear_requested.emit())
         self.redundancy_action.triggered.connect(lambda _checked=False: self.redundancy_scan_requested.emit())
+        self.transfer_history_action.triggered.connect(lambda _checked=False: self.transfer_history_requested.emit())
         self.open_backup_dir_action.triggered.connect(
             lambda _checked=False: self.open_backup_dir_requested.emit(self.backup_bar.backup_dir())
         )
@@ -962,6 +967,7 @@ class SourceTargetBar(QWidget):
         self.cancel_button.setVisible(busy)
         self.clear_action.setEnabled(not busy)
         self.redundancy_action.setEnabled(not busy)
+        self.transfer_history_action.setEnabled(not busy)
 
     def sync_options(self) -> SyncOptions:
         mode = SYNC_MODE_UI if self.mode_ui_button.isChecked() else SYNC_MODE_AUTO
