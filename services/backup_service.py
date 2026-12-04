@@ -14,23 +14,16 @@ from pathlib import Path, PurePosixPath
 from typing import Callable
 
 from models.transfer_job import TransferJob
+from utils.default_paths_config import resolve_default_backup_dir
 from utils.path_matcher import normalize_path
 
-DEFAULT_BACKUP_DIR_WINDOWS = "D:/GitWork/MiaoSpritesPackage/备份"
 _MAX_COMMENT_BYTES = 65000
 _INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
-def default_backup_dir() -> str:
-    """返回当前平台下的默认备份目录。"""
-    if os.name == "nt":
-        return DEFAULT_BACKUP_DIR_WINDOWS
-    try:
-        return normalize_path(str(Path.home() / "Documents" / "MMY-ActionFileSync-Backups"))
-    except NotImplementedError:
-        # Windows 单元测试 mock os.name="posix" 时，Path 会因尝试实例化 PosixPath 而抛错
-        home_dir = os.path.expanduser("~").replace("\\", "/").rstrip("/")
-        return f"{home_dir}/Documents/MMY-ActionFileSync-Backups"
+def default_backup_dir(config_path: str | Path | None = None) -> str:
+    """返回当前平台下的默认备份目录（优先读取外部 default_paths.json）。"""
+    return resolve_default_backup_dir(config_path=config_path)
 
 
 def paths_overlap(first: str, second: str) -> bool:

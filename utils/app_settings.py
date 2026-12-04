@@ -48,6 +48,7 @@ KEY_BACKUP_DIR = "transfer/backupDir"              # 备份目录
 KEY_TRANSFER_PREVIEW_COLUMNS = "transferPreview/columnWidths"  # 传输确认窗口列宽
 KEY_REDUNDANCY_COLUMNS = "redundancyDialog/columnWidths"        # 冗余帧扫描窗口列宽
 KEY_TRANSFER_HISTORY_COLUMNS = "transferHistory/columnWidths"   # 传输历史窗口列宽
+KEY_FIRST_RUN_COMPLETED = "app/firstRunCompleted"               # 是否已完成首次启动默认路径引导
 _RECENT_PREFIX = "paths/recent_"        # 最近目录：paths/recent_source、paths/recent_target
 _REDUNDANCY_PREFIX = "redundancy/"      # 冗余帧扫描：directions、keepActions、backupRoot、lastRoot
 
@@ -264,3 +265,26 @@ class AppSettings:
         if self._qs.format() == QSettings.IniFormat and self._qs.fileName():
             return Path(self._qs.fileName()).parent / "transfer_history.json"
         return default_history_path()
+
+    # ================= 首次启动引导 =================
+    def first_run_completed(self) -> bool:
+        """是否已完成首次默认路径配置引导。"""
+        return parse_bool(self._qs.value(KEY_FIRST_RUN_COMPLETED, False), False)
+
+    def set_first_run_completed(self, completed: bool = True, *, sync: bool = True) -> None:
+        """记录首次默认路径引导已完成（跳过后也不再重复打扰）。"""
+        self._qs.setValue(KEY_FIRST_RUN_COMPLETED, bool(completed))
+        if sync:
+            self._qs.sync()
+
+    def needs_first_run_setup(self) -> bool:
+        """仅真正全新启动时返回 True；升级老用户若已有备份/常用/目标路径记录则不打扰。"""
+        if self.first_run_completed():
+            return False
+        if (
+            self._qs.contains(KEY_BACKUP_DIR)
+            or self._qs.contains(KEY_PINNED_TARGETS)
+            or self._qs.contains(KEY_LAST_TARGET)
+        ):
+            return False
+        return True

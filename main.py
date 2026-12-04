@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
@@ -30,6 +31,7 @@ def main() -> int:
 
     controller = MainController()
     controller.window.show()
+    QTimer.singleShot(0, controller.maybe_show_first_run_setup)
     return app.exec()
 
 

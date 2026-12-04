@@ -4,13 +4,11 @@ import json
 from pathlib import Path
 from typing import Iterable, Sequence
 
+from utils.default_paths_config import resolve_default_pinned_targets
 from utils.path_matcher import normalize_path
 
-DEFAULT_PINNED_TARGET_PATHS: tuple[str, ...] = (
-    "E:/XYJProject/美术资源/动画序列帧/角色输出图",
-    "E:/XYJProject/美术资源/动画序列帧/local-role",
-    "E:/XYJProject/美术资源/3D角色-原始拆解序列帧",
-)
+# 不再在源码中写死个人本机目录；团队可通过外部 default_paths.json 或首次引导配置预置
+DEFAULT_PINNED_TARGET_PATHS: tuple[str, ...] = ()
 
 
 def dedupe_pinned_paths(paths: Iterable[str]) -> list[str]:
@@ -124,25 +122,30 @@ def format_pinned_labels(paths: Sequence[str], max_chars: int = 24) -> list[str]
 
 def load_pinned_paths(
     raw_value: object,
-    defaults: Sequence[str] = DEFAULT_PINNED_TARGET_PATHS,
+    defaults: Sequence[str] | None = None,
 ) -> list[str]:
-    """从持久化读取固定目录列表；未初始化（None）时回落默认常用目录，显式清空（[]）保持空列表。"""
+    """从持久化读取固定目录列表；未初始化（None）时读取外部默认配置（未配则空），显式清空（[]）保持空列表。"""
+    fallback = (
+        resolve_default_pinned_targets()
+        if defaults is None
+        else dedupe_pinned_paths(defaults)
+    )
     if raw_value is None:
-        return dedupe_pinned_paths(defaults)
+        return fallback
     if isinstance(raw_value, str):
         stripped = raw_value.strip()
         if not stripped:
-            return dedupe_pinned_paths(defaults)
+            return fallback
         try:
             parsed = json.loads(stripped)
         except json.JSONDecodeError:
-            return dedupe_pinned_paths(defaults)
+            return fallback
         if isinstance(parsed, list):
             return dedupe_pinned_paths(str(item) for item in parsed if item is not None)
-        return dedupe_pinned_paths(defaults)
+        return fallback
     if isinstance(raw_value, (list, tuple)):
         return dedupe_pinned_paths(str(item) for item in raw_value if item is not None)
-    return dedupe_pinned_paths(defaults)
+    return fallback
 
 
 def serialize_pinned_paths(paths: Sequence[str]) -> str:

@@ -72,6 +72,13 @@ class PinnedTargetUiTests(unittest.TestCase):
 
     def test_default_pinned_targets_load_and_fit_minimum_and_desktop_window(self) -> None:
         controller = MainController()
+        self.assertEqual(controller.source_target_bar.pinned_target_bar.buttons(), [])
+        for sample in (
+            "E:/SampleProject/Assets/角色输出图",
+            "E:/SampleProject/Assets/local-role",
+            "E:/SampleProject/Assets/3D角色-原始拆解序列帧",
+        ):
+            controller.pin_target_path(sample)
         buttons = controller.source_target_bar.pinned_target_bar.buttons()
         self.assertEqual(
             [btn.text() for btn in buttons],
@@ -212,6 +219,10 @@ class PinnedTargetUiTests(unittest.TestCase):
             norm_custom = normalize_path(str(custom_target))
 
             first = MainController()
+            for sample_name in ("角色输出图", "local-role", "3D角色-原始拆解序列帧"):
+                sample_dir = Path(temp_dir) / sample_name
+                sample_dir.mkdir(exist_ok=True)
+                first.pin_target_path(str(sample_dir))
             first.on_paths_changed("", str(custom_target))
             pin_btn = first.source_target_bar.target_field.pin_button
             pin_btn.click()

@@ -214,7 +214,7 @@
 
 - [x] 4-1 衔接 TortoiseSVN 提交窗口（只打开 `/command:commit` 带入本次传输文件，绝不自动提交；未装 TortoiseSVN 自动复制路径清单）
 - [x] 4-2 传输历史与一键回滚（「工具 → 传输历史」查看历次传输清单与对应备份 zip 并按记录还原）
-- [ ] 4-3 默认路径配置外置（去除 `pinned_paths.py` / `backup_service.py` 个人硬编码路径，改为首次引导或可编辑配置）
+- [x] 4-3 默认路径配置外置（去除 `pinned_paths.py` / `backup_service.py` 个人硬编码路径，改为首次引导或可编辑配置）
 
 ## 七、待核实事项
 

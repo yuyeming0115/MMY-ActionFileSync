@@ -16,15 +16,8 @@ from utils.pinned_paths import (
 
 
 class PinnedPathsTests(unittest.TestCase):
-    def test_defaults_contain_three_normalized_directories(self) -> None:
-        self.assertEqual(
-            DEFAULT_PINNED_TARGET_PATHS,
-            (
-                "E:/XYJProject/美术资源/动画序列帧/角色输出图",
-                "E:/XYJProject/美术资源/动画序列帧/local-role",
-                "E:/XYJProject/美术资源/3D角色-原始拆解序列帧",
-            ),
-        )
+    def test_defaults_contain_no_hardcoded_personal_directories(self) -> None:
+        self.assertEqual(DEFAULT_PINNED_TARGET_PATHS, ())
 
     def test_dedupe_and_contains_handle_slashes_and_case(self) -> None:
         items = dedupe_pinned_paths(
@@ -157,6 +150,7 @@ class PinnedPathsTests(unittest.TestCase):
         self.assertEqual(load_pinned_paths(serialize_pinned_paths([])), [])
         self.assertEqual(load_pinned_paths(serialize_pinned_paths(["D:/Single"])), ["D:/Single"])
         self.assertEqual(load_pinned_paths("{bad json"), list(DEFAULT_PINNED_TARGET_PATHS))
+        self.assertEqual(load_pinned_paths(None, defaults=["D:/PresetA", "D:/PresetB"]), ["D:/PresetA", "D:/PresetB"])
 
 
 if __name__ == "__main__":

@@ -14,7 +14,6 @@ from unittest.mock import patch
 
 from models.transfer_job import TransferItem, TransferJob
 from services.backup_service import (
-    DEFAULT_BACKUP_DIR_WINDOWS,
     BackupCancelledError,
     BackupOutcome,
     BackupService,
@@ -34,15 +33,23 @@ if HAS_QT:
 
 class BackupServiceTests(unittest.TestCase):
     def test_default_backup_dir_windows_and_posix(self) -> None:
-        with patch("services.backup_service.os.name", "nt"):
-            self.assertEqual(default_backup_dir(), DEFAULT_BACKUP_DIR_WINDOWS)
-
         expected = normalize_path(str(Path.home() / "Documents" / "MMY-ActionFileSync-Backups"))
-        with patch("services.backup_service.os.name", "posix"):
+        with patch("utils.default_paths_config.os.name", "nt"):
+            nt_dir = default_backup_dir()
+            self.assertEqual(nt_dir, expected)
+            self.assertNotIn("MiaoSpritesPackage", nt_dir)
+
+        with patch("utils.default_paths_config.os.name", "posix"):
             posix_dir = default_backup_dir()
             self.assertEqual(posix_dir, expected)
             self.assertFalse(posix_dir.startswith("D:/"))
             self.assertNotIn("\\", posix_dir)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "default_paths.json"
+            ext_dir = str((Path(tmp) / "team_backup")).replace("\\", "/")
+            cfg.write_text(json.dumps({"backup_dir": ext_dir}), encoding="utf-8")
+            self.assertEqual(default_backup_dir(cfg), ext_dir)
 
     def test_paths_overlap_semantics(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

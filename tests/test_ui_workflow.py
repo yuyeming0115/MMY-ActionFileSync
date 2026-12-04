@@ -25,6 +25,7 @@ if HAS_QT:
     from utils.app_info import create_app_settings
     from utils.path_matcher import normalize_path
     from views.action_diff_panel import ActionDiffPanel
+    from views.first_run_setup_dialog import FirstRunSetupDialog
     from views.main_window import MainWindow
     from views.preview_panel import PreviewPanel, SinglePreviewWidget
     from views.redundancy_dialog import RedundancyDialog
@@ -565,7 +566,7 @@ class UiWorkflowTests(unittest.TestCase):
         window = MainWindow()
         bar = window.source_target_bar
         menu_texts = [action.text() for action in bar.tools_menu.actions() if not action.isSeparator()]
-        self.assertEqual(menu_texts, ["冗余帧扫描", "传输历史", "打开备份目录", "清空界面"])
+        self.assertEqual(menu_texts, ["冗余帧扫描", "传输历史", "打开备份目录", "默认路径配置", "清空界面"])
 
         # 顶部不再有单独的「清空」「冗余帧扫描」按钮
         top_texts = {button.text() for button in bar.findChildren(QAbstractButton)}
@@ -580,18 +581,21 @@ class UiWorkflowTests(unittest.TestCase):
         bar.redundancy_scan_requested.connect(lambda: received.append("scan"))
         bar.transfer_history_requested.connect(lambda: received.append("history"))
         bar.open_backup_dir_requested.connect(lambda _path: received.append("open"))
+        bar.default_paths_setup_requested.connect(lambda: received.append("defaults"))
         bar.clear_requested.connect(lambda: received.append("clear"))
         bar.redundancy_action.trigger()
         bar.transfer_history_action.trigger()
         bar.open_backup_dir_action.trigger()
+        bar.default_paths_action.trigger()
         bar.clear_action.trigger()
-        self.assertEqual(received, ["scan", "history", "open", "clear"])
+        self.assertEqual(received, ["scan", "history", "open", "defaults", "clear"])
 
-        # 扫描/传输进行中：不能清空、不能冗余扫描、不能打开传输历史；打开备份目录不受影响
+        # 扫描/传输进行中：不能清空、不能冗余扫描、不能打开传输历史或默认路径配置；打开备份目录不受影响
         bar.set_busy(True)
         self.assertFalse(bar.clear_action.isEnabled())
         self.assertFalse(bar.redundancy_action.isEnabled())
         self.assertFalse(bar.transfer_history_action.isEnabled())
+        self.assertFalse(bar.default_paths_action.isEnabled())
         self.assertTrue(bar.open_backup_dir_action.isEnabled())
         bar.set_busy(False)
         self._dispose(window)
@@ -1721,6 +1725,107 @@ class UiWorkflowTests(unittest.TestCase):
                 controller.settings.clear()
                 controller.settings.sync()
                 self._dispose(controller)
+
+    def test_first_run_setup_dialog_configures_backup_and_pinned_and_imports_json(self) -> None:
+        """4-3：首次启动引导、工具菜单默认路径配置与导入 default_paths.json。"""
+        import json
+
+        settings = create_app_settings()
+        settings.clear()
+        settings.sync()
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            ext_backup = str(root / "team_backup").replace("\\", "/")
+            pin_a = str(root / "Roles").replace("\\", "/")
+            pin_b = str(root / "UI").replace("\\", "/")
+            Path(pin_a).mkdir()
+            Path(pin_b).mkdir()
+            cfg_file = root / "default_paths.json"
+            cfg_file.write_text(
+                json.dumps({"backup_dir": ext_backup, "pinned_targets": [pin_a, pin_b]}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+
+            controller = MainController()
+            try:
+                self.assertTrue(controller.settings.needs_first_run_setup())
+                self.assertEqual(controller._pinned_targets, [])
+
+                # 最小尺寸下按钮不得裁切
+                preview_dlg = FirstRunSetupDialog(
+                    True,
+                    controller.source_target_bar.backup_config()[1],
+                    controller._pinned_targets,
+                    first_run=True,
+                    parent=controller.window,
+                )
+                try:
+                    preview_dlg.resize(preview_dlg.minimumSize())
+                    preview_dlg.show()
+                    self.app.processEvents()
+                    clipped: list[str] = []
+                    for button in preview_dlg.findChildren(QAbstractButton):
+                        if not button.isVisible() or not button.text():
+                            continue
+                        hint = button.sizeHint()
+                        if button.width() + 1 < hint.width() or button.height() + 1 < hint.height():
+                            clipped.append(
+                                f"{button.text()}({button.width()}×{button.height()} < {hint.width()}×{hint.height()})"
+                            )
+                    self.assertFalse(clipped, f"默认路径配置弹窗存在按钮裁切: {clipped}")
+
+                    preview_dlg.backup_dir_edit.setText("relative/only")
+                    with patch("views.first_run_setup_dialog.QMessageBox.warning") as mock_warn:
+                        preview_dlg.save_button.click()
+                    self.assertEqual(mock_warn.call_count, 1)
+                finally:
+                    self._dispose(preview_dlg)
+
+                # 模拟首次启动自动弹窗并导入 default_paths.json 保存
+                def _drive_setup_dialog() -> None:
+                    active = QApplication.activeModalWidget()
+                    self.assertIsInstance(active, FirstRunSetupDialog)
+                    assert isinstance(active, FirstRunSetupDialog)
+                    with patch(
+                        "views.first_run_setup_dialog.QFileDialog.getOpenFileName",
+                        return_value=(str(cfg_file), "JSON (*.json)"),
+                    ):
+                        active.import_config_button.click()
+                    active.save_button.click()
+
+                QTimer.singleShot(0, _drive_setup_dialog)
+                saved = controller.maybe_show_first_run_setup()
+                self.assertTrue(saved)
+                self.assertFalse(controller.settings.needs_first_run_setup())
+                self.assertEqual(controller.source_target_bar.backup_config(), (True, ext_backup))
+                self.assertEqual(controller._pinned_targets, [pin_a, pin_b])
+            finally:
+                self._wait_threads_released(controller)
+                self._dispose(controller)
+
+            # 重启后应直接保留配置且不再视为首次启动
+            restarted = MainController()
+            try:
+                self.assertFalse(restarted.settings.needs_first_run_setup())
+                self.assertEqual(restarted.source_target_bar.backup_config(), (True, ext_backup))
+                self.assertEqual(restarted._pinned_targets, [pin_a, pin_b])
+            finally:
+                self._wait_threads_released(restarted)
+                restarted.settings.clear()
+                restarted.settings.sync()
+                self._dispose(restarted)
+
+            # 老用户升级（已有备份目录配置但无 firstRunCompleted 标记）：不应被打扰
+            from utils.app_settings import AppSettings
+
+            upgraded_settings = AppSettings(create_app_settings())
+            upgraded_settings.clear()
+            upgraded_settings.save_backup_config(True, ext_backup)
+            upgraded_settings.sync()
+            self.assertFalse(upgraded_settings.needs_first_run_setup())
+            upgraded_settings.clear()
+            upgraded_settings.sync()
 
     def test_compass_toggle_persists_across_restart(self) -> None:
         settings = create_app_settings()

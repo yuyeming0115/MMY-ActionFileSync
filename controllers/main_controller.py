@@ -22,6 +22,7 @@ from controllers.transfer_coordinator import TransferCoordinator
 from utils.path_matcher import normalize_path
 from utils.transfer_history import TransferHistoryStore
 from utils.workspace_presets import WorkspacePreset
+from views.first_run_setup_dialog import FirstRunSetupDialog
 from views.main_window import MainWindow
 from views.redundancy_dialog import RedundancyDialog
 from views.transfer_history_dialog import TransferHistoryDialog
@@ -81,6 +82,7 @@ class MainController(QObject):
         self.source_target_bar.clear_requested.connect(self.clear_all_lists)
         self.source_target_bar.redundancy_scan_requested.connect(self.open_redundancy_scan)
         self.source_target_bar.transfer_history_requested.connect(self.open_transfer_history)
+        self.source_target_bar.default_paths_setup_requested.connect(self.open_default_paths_setup)
         self.source_target_bar.pinned_target_selected.connect(self.switch_to_pinned_target)
         self.source_target_bar.pin_current_target_requested.connect(self.path_presets.toggle_pin_current_target)
         self.source_target_bar.add_pinned_target_requested.connect(self.path_presets.add_pinned_target)
@@ -281,6 +283,43 @@ class MainController(QObject):
             if normalize_path(self.state.right_root_path) in rolled_back_targets:
                 self.transfer_coordinator.clear_last_transferred()
                 self.refresh_compare()
+
+    def open_default_paths_setup(self, *, first_run: bool = False) -> bool:
+        """打开默认路径配置弹窗，支持修改备份目录与常用目标目录；返回是否已保存修改。"""
+        if self._scan_in_progress or self._transfer_in_progress:
+            return False
+        enabled, backup_dir = self.source_target_bar.backup_config()
+        dialog = FirstRunSetupDialog(
+            enabled,
+            backup_dir,
+            self._pinned_targets,
+            first_run=first_run,
+            parent=self.window,
+        )
+        try:
+            accepted = dialog.exec() == FirstRunSetupDialog.DialogCode.Accepted
+            new_enabled, new_dir = dialog.result_backup_config()
+            new_pinned = dialog.result_pinned_targets()
+        finally:
+            dialog.deleteLater()
+        if first_run:
+            self.settings.set_first_run_completed(True)
+        if not accepted:
+            return False
+        self.source_target_bar.set_backup_config(new_enabled, new_dir)
+        self.backup_settings.on_changed(new_enabled, new_dir, sync_settings=True)
+        self._pinned_targets = new_pinned
+        self.settings.save_pinned_targets(self._pinned_targets)
+        self.source_target_bar.set_pinned_targets(self._pinned_targets)
+        self.settings.set_first_run_completed(True)
+        self.transfer_panel.append_log("已更新默认路径配置。", "info")
+        return True
+
+    def maybe_show_first_run_setup(self) -> bool:
+        """首次启动且未继承老配置时自动弹出默认路径配置引导。"""
+        if self.settings.needs_first_run_setup():
+            return self.open_default_paths_setup(first_run=True)
+        return False
 
     def refresh_compare(self) -> None:
         """保留旧的控制器入口，实际扫描刷新交给扫描协调器。"""
